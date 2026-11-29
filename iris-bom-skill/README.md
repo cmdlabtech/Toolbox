@@ -1,5 +1,11 @@
 # iris-bom (agent skill)
 
+<p align="left">
+  <a href="../README.md"><img src="https://img.shields.io/badge/Toolbox-cmdlabtech-181717?style=flat-square&logo=github" alt="Toolbox"/></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-0A7B3E?style=flat-square" alt="MIT"/></a>
+  <a href="https://cmdlab.tech/donate"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Donate"/></a>
+</p>
+
 Generate Intangi Iris style BOM exports, and on request an Iris project file
 (`.isf`), from a part list, using the Iris app and catalog installed on your
 own computer.
@@ -84,6 +90,23 @@ to also check specific SKUs resolve.
   including confidentiality. Don't share the index or outputs where those
   terms forbid it.
 
+## Support
+
+If this skill is useful, consider supporting continued development:
+
+[![Donate with PayPal](https://img.shields.io/badge/Donate_with-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://cmdlab.tech/donate)
+
 ## License
 
 MIT, under the repository's [LICENSE](../LICENSE).
+
+---
+
+<p align="center">
+  <sub>
+    <a href="../README.md">Toolbox</a>
+    · <a href="../SECURITY.md">Security</a>
+    · <a href="https://cmdlab.tech/donate">Donate</a>
+    · <a href="https://github.com/cmdlabtech">CMDLAB</a>
+  </sub>
+</p>
