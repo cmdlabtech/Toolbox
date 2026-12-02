@@ -170,3 +170,60 @@ def make_template(path: Path, *, with_equipment: bool = True, with_misc: bool = 
     )
     Path(path).write_bytes(wrap(payload, org="4242", user="42"))
     return Path(path)
+
+
+# ---------------------------------------------------------------- price lists
+# Every number below is FAKE. Part ids match FAKE_PARTS above.
+
+def _plist(listid: str, label: str, curcode: str, rows: list[tuple[str, str, str]]) -> bytes:
+    """rows: (partid, uprice text, extra leaf xml such as a COREPARTID)."""
+    body = "<PRICELIST>\n" + _leafs(LISTID=listid, TYPE="2", VENDCUSTID="0", LABEL=label,
+                                    FROM="2000-01-01:00:00:00", TO="2000-12-31:23:59:59", CURCODE=curcode) \
+        + "</PRICELIST>\n<DETAILS>\n"
+    for partid, uprice, extra in rows:
+        body += "<DETAIL>\n" + _leafs(LISTID=listid, PARTID=partid, DETAILID="1", UPRICE=uprice) + extra + "</DETAIL>\n"
+    body += "</DETAILS>\n<EXCHANGERATES>\n</EXCHANGERATES>\n"
+    return wrap(body, org="9")
+
+
+def _price_index(entries: list[tuple[str, str, str]]) -> bytes:
+    """entries: (listid, label, 14-digit stamp), in Iris's NUL-padded record layout."""
+    out = b""
+    for listid, label, stamp in entries:
+        out += (b"e\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08" + f"plist{listid}.mod".encode()
+                + b"\x00" * 12 + label.encode() + b"\x00\x00" + stamp.encode() + b"\x00")
+    return out
+
+
+FAKE_PRICE_LIST = "Fake Price List (USD)"
+FAKE_CAD_LIST = "Fake Canada List (CAD)"
+FAKE_UNDOWNLOADED_LIST = "Fake Offshore List (EUR)"
+
+
+def add_price_lists(cache: Path) -> None:
+    """Two downloaded fake lists and one that Iris names but has not downloaded.
+
+    In Fake Price List (USD):
+      FAKE-SW-24A 100.00, FAKE-SW-24B 1234.56, FAKEAP7-US 321.00,
+      FAKE-PSU-2 0 (zero), FAKE-SUB-3Y 45.50 but tied to a core part
+      (conditional), FAKE-SW-48Z 95.1800000000000068 (float noise).
+      FAKE-DAC-1M has no entry.
+    """
+    deploy = Path(cache) / "deploy"
+    deploy.mkdir(parents=True, exist_ok=True)
+    (deploy / "plist920001.mod").write_bytes(_plist("920001", FAKE_PRICE_LIST, "840", [
+        ("910001", "100", ""),
+        ("910002", "1234.56", ""),
+        ("910003", "321", ""),
+        ("910004", "0", ""),
+        ("910005", "45.5", "<COREPARTID>910001</COREPARTID>\n<COREPARTQTY>2</COREPARTQTY>\n"),
+        ("910007", "95.1800000000000068", ""),
+    ]))
+    (deploy / "plist920002.mod").write_bytes(_plist("920002", FAKE_CAD_LIST, "124", [("910002", "1500.25", "")]))
+    (deploy / "price_9_20001231120000.idx").write_bytes(_price_index([
+        ("920001", FAKE_PRICE_LIST, "20001201101500"),
+        # Iris cuts long names in this index; the plist file carries the full name.
+        ("920002", FAKE_CAD_LIST[:-1], "20001202101500"),
+        ("920003", FAKE_UNDOWNLOADED_LIST, "20001203101500"),
+    ]))
+    (deploy / "deploy.mod").write_bytes(b"FAKE-DEPLOY-DO-NOT-READ")

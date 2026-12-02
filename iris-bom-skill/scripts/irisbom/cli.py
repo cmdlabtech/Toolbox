@@ -10,12 +10,13 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, catalog, clients, configure, exports, isf, preflight, spec as specmod
+from . import __version__, catalog, clients, configure, exports, isf, preflight, pricing, spec as specmod
 from .models import ModelStore
 
 EXIT_PREFLIGHT = 2
 EXIT_ISF_ERRORS = 3
 EXIT_USAGE = 4
+EXIT_PRICING = 5
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -40,6 +41,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("skus", nargs="+")
     s.add_argument("--region", default="US")
 
+    sub.add_parser("pricelists", help="List the price lists your Iris has downloaded")
+
     s = sub.add_parser("inspect", help="List a product model's configurator properties and options")
     s.add_argument("sku")
     s.add_argument("--filter", default="", help="Only properties whose label matches this regex")
@@ -54,6 +57,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--vendor", default="", help="Override the spec vendor (juniper writes the Juniper CSV)")
     s.add_argument("--region", default="", help="Region code for AP domain and power cords (default US)")
     s.add_argument("--country", default="", help="Country name as written in Iris, if not derivable from --region")
+    s.add_argument("--format", choices=("xlsx", "csv", "both"), default="xlsx",
+                   help="BOM file type: xlsx (default), csv (same columns as the xlsx), or both")
+    s.add_argument("--price-list", default="",
+                   help="Fill Unit Price from this downloaded Iris price list (id or name; see 'pricelists')")
     s.add_argument("--isf", action="store_true", help="Also write a generated .isf project (opt-in)")
     s.add_argument("--template", default="", help="A project you saved in your own Iris (needed for --isf)")
     s.add_argument("--allow-partial", action="store_true", help="Write the .isf even if some lines failed")
@@ -107,6 +114,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         tree = isf.encode_tree(iris) == raw
         print(f"payload re-encode identical: {same}; parse+serialize identical: {tree}")
         return 0 if same and tree else 1
+
+    if args.cmd == "pricelists":
+        lists = pricing.list_price_lists(cache)
+        for pl in lists:
+            print(json.dumps({
+                "id": pl.listid, "name": pl.label, "currency": pl.currency,
+                "downloaded": pl.cached, "updated": pl.updated,
+            }))
+        if not lists:
+            print("no price lists found in this Iris cache", file=sys.stderr)
+        return 0 if lists else 1
 
     index = catalog.load_or_build(cache, log=lambda m: print(m, file=sys.stderr))
     if args.cmd == "lookup":
@@ -162,7 +180,16 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
     spec = specmod.load_spec(Path(args.spec))
     region = (args.region or spec.get("region") or "US").upper()
     lines = specmod.all_lines(spec)
-    summary: dict[str, Any] = {"files": [], "notes": [], "errors": []}
+    summary: dict[str, Any] = {"files": [], "notes": [], "warnings": [], "errors": []}
+
+    # Resolve the price list first, so a bad name writes nothing.
+    book = None
+    if args.price_list:
+        try:
+            book = pricing.load(pricing.choose(pricing.list_price_lists(cache), args.price_list))
+        except pricing.PriceListError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_PRICING
 
     # Fill description/manufacturer from the local catalog for the exports.
     details: dict[str, dict[str, str]] = {}
@@ -198,9 +225,34 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     base = _slug(args.basename or spec.get("project") or Path(args.spec).stem)
 
-    xlsx = _unique(out_dir / f"{base}-bom.xlsx")
-    exports.write_normal_xlsx(spec, xlsx, catalog=details)
-    summary["files"].append(str(xlsx))
+    currency = "USD"
+    if book is not None:
+        report = pricing.apply(lines, index, book)
+        currency = book.currency or "USD"
+        summary["pricing"] = report.as_dict()
+        # Counts and the list name only; unit prices and totals stay in the
+        # export files (and in --json, which is opt-in), not on stdout.
+        summary["notes"].append(
+            f"priced {report.priced} of {report.total_lines} lines from {report.price_list} "
+            f"(downloaded {report.updated})"
+        )
+        if report.kept_supplied:
+            summary["notes"].append(f"{report.kept_supplied} line(s) kept the unit_price from your spec")
+        seen = set()
+        for item in report.unpriced:
+            key = (item["sku"], item["status"])
+            if key not in seen:
+                seen.add(key)
+                summary["warnings"].append(f"{item['sku']} NOT PRICED: {item['reason']}")
+
+    if args.format in ("xlsx", "both"):
+        xlsx = _unique(out_dir / f"{base}-bom.xlsx")
+        exports.write_normal_xlsx(spec, xlsx, catalog=details, currency=currency)
+        summary["files"].append(str(xlsx))
+    if args.format in ("csv", "both"):
+        bom_csv = _unique(out_dir / f"{base}-bom.csv")
+        exports.write_normal_csv(spec, bom_csv, catalog=details)
+        summary["files"].append(str(bom_csv))
     if vendor == "juniper":
         csv_path = _unique(out_dir / f"{base}-juniper-bom.csv")
         exports.write_juniper_csv(spec, csv_path)
@@ -255,6 +307,8 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
             print(f"wrote {f}")
         for n in summary["notes"]:
             print(f"note: {n}")
+        for w in summary["warnings"]:
+            print(f"warning: {w}", file=sys.stderr)
         for e in summary["errors"]:
             print(f"error: {e}", file=sys.stderr)
     return code

@@ -1,8 +1,12 @@
 # Never commit anything derived from a real Iris catalog or a real project.
 .iris-bom/
 index-*.json.gz
+# Default `build` output folder (`--out` defaults to ./iris-bom-output).
 iris-bom-output/
+# Priced (and unpriced) BOM names the CLI writes: <basename>-bom.xlsx,
+# <basename>-bom.csv, and <basename>-juniper-bom.csv.
 *.isf
 *.xlsx
+*-bom.csv
 __pycache__/
 *.pyc

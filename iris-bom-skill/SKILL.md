@@ -1,6 +1,6 @@
 ---
 name: iris-bom
-description: Build Intangi Iris style BOM exports (normal xlsx, Juniper CSV) and, only when asked, an Iris project file (.isf) from a part list, using the Intangi Iris app and catalog installed on the user's own computer. Use when someone wants a BOM or Iris project generated for Iris. Requires a local Iris install; stops if Iris is not installed.
+description: Build Intangi Iris style BOM exports (normal xlsx or csv, optionally priced from the Iris price lists already downloaded on this computer, plus Juniper CSV) and, only when asked, an Iris project file (.isf) from a part list, using the Intangi Iris app and catalog installed on the user's own computer. Use when someone wants a BOM or Iris project generated for Iris. Requires a local Iris install; stops if Iris is not installed.
 ---
 
 # iris-bom
@@ -17,8 +17,9 @@ Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
 
 - The user asks for a BOM in Iris format, an Iris export, or a Juniper BOM CSV.
 - The user asks for an Iris project file (`.isf`) built from a part list.
-- Do not use it for pricing. Output is budgetary, and prices stay blank
-  unless the user supplies them.
+- The user wants list prices on the BOM. Use `--price-list` (Step 4). Output
+  is budgetary; without `--price-list`, prices stay blank unless the user
+  supplies them.
 
 ## Requirements
 
@@ -87,6 +88,18 @@ The first run builds a private index of the user's own catalog in
 `~/.iris-bom/` (override with `IRIS_BOM_HOME`). That index stays on the
 computer: never commit, upload, paste, or share it or its contents.
 
+## Step 3b: pricing (only when the user wants prices)
+
+```bash
+python3 scripts/iris_bom.py pricelists
+```
+
+Shows each price list Iris names (id, name, currency, `downloaded`, date
+cached). Ask the user which one if it is not obvious from the request. Only a
+`downloaded: true` list can be used. If the one they need is not downloaded,
+tell them to open a quote that uses it in Iris, then retry. Do not look for
+prices anywhere else.
+
 ## Step 4: build
 
 ```bash
@@ -96,10 +109,26 @@ python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output
 # Put files in an existing per-client folder layout (matches existing names)
 python3 scripts/iris_bom.py build --spec spec.json --client "Client" --client-root "~/Clients"
 
+# Priced BOM, as xlsx, csv, or both (csv has the same columns as the xlsx)
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
+    --price-list "USA Price List (USD)" --format both
+
 # Also an .isf, only when the user asks for one
 python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --isf --template ~/iris-template.isf
 ```
 
+- `--format` is `xlsx` (default), `csv`, or `both`. The Juniper CSV is a
+  separate file, still written for Juniper BOMs, and is not priced.
+- `--price-list` takes a list id, its name, or a piece of the name that
+  matches exactly one list. An unknown, ambiguous, or not-downloaded list
+  exits 5 and writes nothing.
+- Pricing fills Unit Price and Price List and keeps the formulas and Quote
+  Total. A line it cannot price (part not in the catalog, no entry in the
+  list, listed at 0, or a price that depends on a core part or configuration)
+  keeps a blank Unit Price, gets a `NOT PRICED: <reason>` Price Note, and is
+  printed as a `warning:` line. Never type in a price for those lines. A
+  `unit_price` the user supplied in the spec is kept. The Quote Total label
+  says how many unpriced lines it leaves out; repeat that to the user.
 - `.isf` is opt-in. Only add `--isf` when the user asks for an Iris file.
 - `--template` is a project the user saved in their own Iris: a new project
   with one site, one configurable device placed, and (if the BOM has loose
@@ -119,8 +148,10 @@ python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --isf --te
 
 ## Step 5: report back
 
-Tell the user which files were written and repeat any `note:` / `error:`
-lines. For an `.isf`, ask them to open it in Iris, save it under a new name,
+Tell the user which files were written and repeat any `note:`, `warning:`,
+and `error:` lines. With pricing, say which price list and date it came from,
+that the figures are list prices before discount, and name every SKU that was
+not priced with its reason. For an `.isf`, ask them to open it in Iris, save it under a new name,
 and check each device's model, regulatory domain, and power cords.
 
 ## Limits and disclaimers
@@ -131,9 +162,15 @@ and check each device's model, regulatory domain, and power cords.
 - Generated projects are simplified: they set quantities, model pickers,
   regulatory domain, and power cords, but not the full configurator sheet,
   ports, or add-ons. Iris may fill the rest when the file is opened.
-- Output is budgetary. This tool never reads Iris price lists, account files
-  (`user.mod`, `deploy/`), or saved projects in the cache, and never contacts
-  Intangi or any other server.
-- The user is responsible for complying with their own Iris license and
-  vendor catalog terms, including any confidentiality terms. Keep generated
-  indexes and outputs private where those terms require it.
+- Output is budgetary. Pricing reads only `deploy/price_*.idx` and the one
+  `deploy/plist<id>.mod` the user named. The tool never reads account files
+  (`user.mod`, `deploy.mod`, anything else in `deploy/`) or saved projects
+  (`systems/`), and never contacts Intangi or any other server.
+- Prices are subject to the terms of the user's Intangi Iris license and of
+  the vendor that published the list (for example, HPE or Juniper), including
+  any confidentiality terms. Neither this tool nor CMDLAB grants any rights
+  in those price lists. Tell the user to review those terms before using or
+  sharing priced output. Never paste prices into chat beyond what the user
+  asked to see, and never commit priced output or a price list to a
+  repository. Keep generated indexes and outputs private where those terms
+  require it.

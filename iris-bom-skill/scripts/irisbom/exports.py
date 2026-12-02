@@ -1,12 +1,16 @@
 """Write Iris-style BOM exports from a normalized spec.
 
 Layouts mirror what Iris itself exports: the normal (any manufacturer) xlsx
-with a Composite sheet plus one sheet per site, and the Juniper-format CSV.
-Prices are left blank unless the spec supplies unit_price.
+with a Composite sheet plus one sheet per site, the same table as a plain CSV
+(Composite only), and the Juniper-format CSV. Prices are blank unless the spec
+or the pricing step (pricing.py) supplies unit_price. A line the pricing step
+could not price carries a price_note, which adds a Price Note column.
 """
 
 from __future__ import annotations
 
+import csv
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -28,6 +32,8 @@ NORMAL_COLUMNS = [
     "Price List",
 ]
 
+NOTE_COLUMN = "Price Note"
+
 JUNIPER_COLUMNS = [
     "Sequence Number",
     "Part Number",
@@ -37,6 +43,8 @@ JUNIPER_COLUMNS = [
     "Dynamic Bundle Child Parts",
     "Standalone SKU",
 ]
+
+UNPRICED_FILL = PatternFill("solid", fgColor="FFF2CC")
 
 COL_WIDTHS = {
     "A": 10.7109375,
@@ -49,6 +57,7 @@ COL_WIDTHS = {
     "H": 12.7109375,
     "I": 12.7109375,
     "J": 25.7109375,
+    "K": 60.7109375,
 }
 
 CURRENCY = '"$"#,##0.00_);("$"#,##0.00);"$"0.00_);_(* @_)'
@@ -67,17 +76,18 @@ def write_normal_xlsx(
     path: Path,
     *,
     catalog: Optional[dict[str, dict[str, Any]]] = None,
+    currency: str = "USD",
 ) -> Path:
     path = Path(path)
     wb = Workbook()
     # Composite first, then one sheet per site (Iris sample layout).
     sites = spec.get("sites") or [{"name": "Site 1", "lines": spec.get("lines") or []}]
     composite_lines = _flatten_sites(sites)
-    _write_sheet(wb.active, "Composite", composite_lines, catalog, default_price_list(spec))
+    _write_sheet(wb.active, "Composite", composite_lines, catalog, default_price_list(spec), currency)
     for site in sites:
         name = site.get("name") or "Site 1"
         ws = wb.create_sheet(name)
-        _write_sheet(ws, name, site.get("lines") or [], catalog, default_price_list(spec))
+        _write_sheet(ws, name, site.get("lines") or [], catalog, default_price_list(spec), currency)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
     return path
@@ -95,8 +105,7 @@ def write_juniper_csv(spec: dict[str, Any], path: Path) -> Path:
 
 
 def default_price_list(spec: dict[str, Any]) -> str:
-    """Price List column text. Only what the spec supplies; this tool never
-    reads Iris price lists."""
+    """Price List column text for lines the pricing step did not stamp."""
     return str(spec.get("price_list") or "")
 
 
@@ -146,51 +155,86 @@ def _assign_line_numbers(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return numbered
 
 
+def _money_format(currency: str) -> str:
+    if currency in ("", "USD"):
+        return CURRENCY
+    return f'"{currency} "#,##0.00_);("{currency} "#,##0.00);"{currency} "0.00_)'
+
+
+def _row_values(
+    line: dict[str, Any],
+    catalog: dict[str, dict[str, Any]],
+    default_plist: str,
+) -> dict[str, Any]:
+    """One export row, shared by the xlsx and csv writers."""
+    sku = (line.get("sku") or "").strip()
+    info = catalog.get(sku) or catalog.get(sku.upper(), {})
+    desc = line.get("description") or info.get("description") or info.get("label") or ""
+    if line.get("included"):
+        desc = desc if desc.startswith("  ") else f"  INCLUDED: {desc}"
+    unit = line.get("unit_price")
+    included = bool(line.get("included") or (isinstance(unit, str) and unit.lower() == "incl."))
+    discount = line.get("discount", 0 if not included else None)
+    if included:
+        plist = ""
+    elif "price_list" in line:  # the pricing step decided; blank means not priced
+        plist = line["price_list"]
+    else:
+        plist = default_plist
+    return {
+        "line": line.get("line") or "",
+        "sku": sku,
+        "desc": desc,
+        "mfr": line.get("manufacturer") or info.get("manufacturer") or "",
+        "unit": "incl." if included else unit,
+        "qty": line.get("qty"),
+        "discount": discount,
+        "plist": plist or None,
+        "included": included,
+        "note": line.get("price_note") or "",
+    }
+
+
+def _total_label(rows: list[dict[str, Any]]) -> str:
+    """Quote Total, and a plain statement when unpriced lines are left out of it."""
+    skipped = sum(1 for r in rows if r["note"] and not _is_number(r["unit"]))
+    return f"Quote Total (excludes {skipped} unpriced line{'s' if skipped != 1 else ''})" if skipped else "Quote Total"
+
+
+def _numbered(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return lines if any(line.get("line") for line in lines) else _assign_line_numbers(lines)
+
+
 def _write_sheet(
     ws: Worksheet,
     title: str,
     lines: list[dict[str, Any]],
     catalog: Optional[dict[str, dict[str, Any]]],
     price_list: str,
+    currency: str = "USD",
 ) -> None:
     ws.title = title[:31]
     catalog = catalog or {}
-    if not any(line.get("line") for line in lines):
-        lines = _assign_line_numbers(lines)
+    rows = [_row_values(line, catalog, price_list) for line in _numbered(lines)]
+    has_notes = any(r["note"] for r in rows)
+    money = _money_format(currency)
     for col, width in COL_WIDTHS.items():
-        ws.column_dimensions[col].width = width
-    for col, header in enumerate(NORMAL_COLUMNS, start=1):
+        if col != "K" or has_notes:
+            ws.column_dimensions[col].width = width
+    headers = NORMAL_COLUMNS + ([NOTE_COLUMN] if has_notes else [])
+    for col, header in enumerate(headers, start=1):
         cell = ws.cell(1, col, header)
         cell.font = FONT
         cell.fill = HEADER_FILL
         cell.border = THIN
     row_i = 2
     priced_rows: list[int] = []
-    for line in lines:
-        sku = (line.get("sku") or "").strip()
-        info = catalog.get(sku) or catalog.get(sku.upper(), {})
-        desc = line.get("description") or info.get("description") or info.get("label") or ""
-        if line.get("included"):
-            desc = desc if desc.startswith("  ") else f"  INCLUDED: {desc}"
-        mfr = line.get("manufacturer") or info.get("manufacturer") or ""
-        qty = line.get("qty")
-        unit = line.get("unit_price")
-        included = bool(line.get("included") or (isinstance(unit, str) and unit.lower() == "incl."))
-        discount = line.get("discount", 0 if not included else None)
-        plist = "" if included else (line.get("price_list") or price_list)
-
+    for r in rows:
+        unit, included, discount = r["unit"], r["included"], r["discount"]
         values = [
-            line.get("line") or "",
-            sku,
-            desc,
-            mfr,
-            ("incl." if included else unit),
-            qty,
-            None,
-            discount,
-            None,
-            plist or None,
-        ]
+            r["line"], r["sku"], r["desc"], r["mfr"], unit, r["qty"],
+            None, discount, None, r["plist"],
+        ] + ([r["note"] or None] if has_notes else [])
         for col, val in enumerate(values, start=1):
             cell = ws.cell(row_i, col, val)
             cell.font = FONT
@@ -199,39 +243,92 @@ def _write_sheet(
         # Line# as text, left aligned (Iris sample uses number format @)
         ws.cell(row_i, 1).number_format = "@"
         ws.cell(row_i, 1).alignment = Alignment(horizontal="left")
-        if included:
-            pass
-        else:
+        if not included:
             # Formulas only when a numeric unit price is present; otherwise
             # leave Sub Total / Total empty so we do not invent prices.
             if _is_number(unit):
-                ws.cell(row_i, 5).number_format = CURRENCY
+                ws.cell(row_i, 5).number_format = money
                 ws.cell(row_i, 7).value = f"=E{row_i}*F{row_i}"
-                ws.cell(row_i, 7).number_format = CURRENCY
+                ws.cell(row_i, 7).number_format = money
                 ws.cell(row_i, 8).value = discount if discount is not None else 0
                 ws.cell(row_i, 9).value = f"=G{row_i}-G{row_i}*H{row_i}"
-                ws.cell(row_i, 9).number_format = CURRENCY
+                ws.cell(row_i, 9).number_format = money
                 priced_rows.append(row_i)
             else:
                 ws.cell(row_i, 5).value = unit
                 ws.cell(row_i, 8).value = discount if discount is not None else 0
+                if r["note"]:
+                    ws.cell(row_i, 5).fill = UNPRICED_FILL
+                    ws.cell(row_i, 11).fill = UNPRICED_FILL
         row_i += 1
 
     # Quote Total row
     total_row = row_i
-    ws.cell(total_row, 3, "Quote Total").font = FONT
+    ws.cell(total_row, 3, _total_label(rows)).font = FONT
     ws.cell(total_row, 3).border = THIN
     if priced_rows:
         first, last = 2, total_row - 1
         cell = ws.cell(total_row, 9, f"=SUM(I{first}:I{last})")
-        cell.font = FONT
-        cell.number_format = CURRENCY
-        cell.border = THIN
     else:
         cell = ws.cell(total_row, 9, 0)
-        cell.font = FONT
-        cell.number_format = CURRENCY
-        cell.border = THIN
+    cell.font = FONT
+    cell.number_format = money
+    cell.border = THIN
+
+
+def write_normal_csv(
+    spec: dict[str, Any],
+    path: Path,
+    *,
+    catalog: Optional[dict[str, dict[str, Any]]] = None,
+) -> Path:
+    """The Composite sheet as CSV: same columns and order as the xlsx.
+
+    Sub Total and Total are written as numbers (a CSV cannot hold formulas),
+    computed from Unit Price, Quantity, and Discount. Lines without a price
+    leave them blank. The Quote Total row is appended like the sheet's.
+    """
+    path = Path(path)
+    sites = spec.get("sites") or [{"name": "Site 1", "lines": spec.get("lines") or []}]
+    rows = [
+        _row_values(line, catalog or {}, default_price_list(spec))
+        for line in _numbered(_flatten_sites(sites))
+    ]
+    has_notes = any(r["note"] for r in rows)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cents = Decimal("0.01")
+    grand = Decimal("0")
+    any_priced = False
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        out = csv.writer(fh, lineterminator="\n")
+        out.writerow(NORMAL_COLUMNS + ([NOTE_COLUMN] if has_notes else []))
+        for r in rows:
+            unit, sub, total = r["unit"], "", ""
+            if not r["included"] and _is_number(unit):
+                price = Decimal(str(unit).replace(",", ""))
+                sub_d = price * Decimal(str(r["qty"] or 0))
+                disc = Decimal(str(r["discount"] or 0))
+                total_d = sub_d - sub_d * disc
+                grand += total_d
+                any_priced = True
+                unit = _money(price)
+                sub, total = _money(sub_d), _money(total_d)
+            out.writerow(
+                [r["line"], r["sku"], r["desc"], r["mfr"], _blank(unit), _blank(r["qty"]), sub,
+                 _blank(r["discount"]), total, _blank(r["plist"])]
+                + ([r["note"]] if has_notes else [])
+            )
+        out.writerow(["", "", _total_label(rows), "", "", "", "", "", _money(grand) if any_priced else "0.00", ""]
+                     + ([""] if has_notes else []))
+    return path
+
+
+def _money(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _blank(value: Any) -> Any:
+    return "" if value is None else value
 
 
 def _is_number(value: Any) -> bool:
