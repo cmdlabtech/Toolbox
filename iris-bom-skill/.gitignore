@@ -6,3 +6,4 @@ iris-bom-output/
 *.xlsx
 __pycache__/
 *.pyc
+*-bom.csv

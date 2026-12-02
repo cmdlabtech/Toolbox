@@ -2,8 +2,9 @@
 
 Both use the same layout: a short XML-ish header, a zlib stream, then a
 closing </INTANGI_FILE_EX> tag. This module also enforces the safety rule
-that the tool never opens account, deployment, price-list, or saved-project
-files inside the Iris cache.
+that the tool never opens account, deployment, or saved-project files inside
+the Iris cache. The one exception is the price-list reader below, which opens
+only deploy/plist<id>.mod and deploy/price_*.idx and nothing else in deploy/.
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ ZLIB_SECOND_BYTES = (0x01, 0x5E, 0x9C, 0xDA, 0x9D)
 FOOTER = b"</INTANGI_FILE_EX>"
 
 # Never read these, even if asked. user.mod holds the signed-in account;
-# deploy/ holds account and deployment settings; plist*.mod are price lists;
-# systems/ holds the user's own saved projects and autosaves.
+# deploy/ holds account and deployment settings; plist*.mod are price lists
+# (read only through read_price_mod, never through read_mod); systems/ holds
+# the user's own saved projects and autosaves.
 FORBIDDEN_NAMES = re.compile(r"^(user|deploy)\.mod$|^plist.*\.mod$", re.I)
 FORBIDDEN_DIRS = {"deploy", "systems"}
 
@@ -35,6 +37,29 @@ def assert_allowed(path: Path) -> None:
         # Only applies inside an Iris cache tree; callers pass cache paths.
         if any(part.lower() == "cache" for part in p.parts):
             raise ForbiddenFile(f"refusing to read protected Iris folder: {p.parent}")
+
+
+# The only deploy/ files the pricing feature may open: a price list and the
+# index that names the price lists. user.mod and deploy.mod stay off limits.
+PRICE_FILE_NAMES = re.compile(r"^(plist\d+\.mod|price_\d+_\d+\.idx)$", re.I)
+
+
+def read_price_file(path: Path) -> bytes:
+    """Read one allow-listed price file from the Iris cache's deploy/ folder."""
+    p = Path(path)
+    for candidate in (p, p.resolve()):
+        if not PRICE_FILE_NAMES.match(candidate.name):
+            raise ForbiddenFile(f"not a price-list file: {p.name}")
+    if p.parent.name.lower() != "deploy":
+        raise ForbiddenFile(f"price files are only read from the cache's deploy folder: {p}")
+    return p.read_bytes()
+
+
+def read_price_mod(path: Path) -> tuple[str, str]:
+    """Return (header_text, payload_text) for deploy/plist<id>.mod."""
+    header, payload, _ = split_wrapper(read_price_file(path))
+    text = zlib.decompress(payload).decode("utf-8", "replace")
+    return header.decode("utf-8", "replace"), text
 
 
 def split_wrapper(raw: bytes) -> tuple[bytes, bytes, bytes]:
