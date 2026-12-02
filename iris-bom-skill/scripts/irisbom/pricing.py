@@ -11,12 +11,14 @@ the reason it was not priced.
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import catalog, modfile
+from .modfile import ForbiddenFile
 
 # ISO 4217 numeric -> alpha, for the price lists Iris ships.
 CURRENCY_CODES = {
@@ -135,16 +137,42 @@ def choose(lists: Iterable[PriceList], wanted: str) -> PriceList:
     return pl
 
 
+def _currency(code: str = "", label: str = "") -> str:
+    alpha = CURRENCY_CODES.get(code.zfill(3), "") if code else ""
+    m = re.search(r"\(([A-Z]{3})\)\s*$", label or "")
+    named = m.group(1) if m else ""
+    if alpha and named and alpha != named:
+        raise PriceListError(
+            f"{label or 'price list'} has a currency mismatch "
+            f"({named} in the name, {alpha} in the list) and was not used."
+        )
+    return alpha or named
+
+
 def load(pl: PriceList) -> PriceBook:
+    """Load one downloaded list. A damaged or inconsistent file is refused entirely."""
     assert pl.path is not None
-    header, body = modfile.read_price_mod(pl.path)
-    head = body[: body.find("<DETAILS>")] if "<DETAILS>" in body else body[:2000]
+    try:
+        header, body = modfile.read_price_mod(pl.path)
+    except (ValueError, OSError, zlib.error, ForbiddenFile) as exc:
+        raise PriceListError(
+            f"{pl.label} could not be read from the Iris cache and was not used ({exc})."
+        ) from exc
+    if "<DETAILS>" not in body or "</DETAILS>" not in body:
+        raise PriceListError(f"{pl.label} is incomplete in the Iris cache and was not used.")
+    if body.count("<DETAIL>") != body.count("</DETAIL>"):
+        raise PriceListError(f"{pl.label} is incomplete in the Iris cache and was not used.")
+    head = body[: body.find("<DETAILS>")]
     cur_m = re.search(r"<CURCODE>(\d+)</CURCODE>", head)
-    currency = CURRENCY_CODES.get(cur_m.group(1).zfill(3), cur_m.group(1)) if cur_m else pl.currency
     label_m = re.search(r"<LABEL>([^<]+)</LABEL>", head)
     if label_m:  # the list's own name is complete; the index name can be cut short
         pl = replace(pl, label=label_m.group(1).strip())
-    book = PriceBook(info=pl, currency=currency or pl.currency)
+    currency = _currency(cur_m.group(1) if cur_m else "", pl.label)
+    if not currency:
+        raise PriceListError(f"{pl.label} does not state a currency and was not used.")
+    list_uofm = re.search(r"<UOFM>([^<]*)</UOFM>", head)
+    list_uofm = list_uofm.group(1) if list_uofm else ""
+    book = PriceBook(info=pl, currency=currency)
     for block in _DETAIL.findall(body):
         f: dict[str, str] = {}
         for tag, value in _LEAF.findall(block):
@@ -152,6 +180,20 @@ def load(pl: PriceList) -> PriceBook:
         partid, raw = f.get("PARTID"), f.get("UPRICE")
         if not partid or raw is None:
             continue
+        detail_cur = re.search(r"<CURCODE>(\d+)</CURCODE>", block)
+        detail_unit = re.search(r"<UOFM>([^<]*)</UOFM>", block)
+        if detail_cur and _currency(detail_cur.group(1), "") and _currency(detail_cur.group(1), "") != currency:
+            raise PriceListError(
+                f"{pl.label} has a currency mismatch on a part and was not used."
+            )
+        if detail_unit and list_uofm and detail_unit.group(1) != list_uofm:
+            raise PriceListError(
+                f"{pl.label} has a unit-of-measure mismatch on a part and was not used."
+            )
+        if detail_unit and not list_uofm:
+            raise PriceListError(
+                f"{pl.label} has a unit-of-measure mismatch on a part and was not used."
+            )
         try:
             price = Decimal(raw).quantize(Decimal("0.01"))
         except ArithmeticError:

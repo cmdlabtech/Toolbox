@@ -230,9 +230,11 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
         report = pricing.apply(lines, index, book)
         currency = book.currency or "USD"
         summary["pricing"] = report.as_dict()
+        # Counts and the list name only; unit prices and totals stay in the
+        # export files (and in --json, which is opt-in), not on stdout.
         summary["notes"].append(
             f"priced {report.priced} of {report.total_lines} lines from {report.price_list} "
-            f"(downloaded {report.updated}); list total {currency} {report.list_total:,.2f} before discount"
+            f"(downloaded {report.updated})"
         )
         if report.kept_supplied:
             summary["notes"].append(f"{report.kept_supplied} line(s) kept the unit_price from your spec")

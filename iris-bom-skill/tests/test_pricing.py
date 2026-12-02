@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import builtins
 import csv
+import io
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -117,9 +120,17 @@ class PricedXlsx(PricingBase):
         code, stdout, stderr, _ = self.build("--price-list", "Fake Price List (USD)")
         self.assertEqual(code, 0)
         self.assertIn("priced 2 of 6 lines from Fake Price List (USD)", stdout)
-        self.assertIn("3,753.12", stdout)
         for sku in ("FAKE-PSU-2", "FAKE-SUB-3Y", "FAKE-DAC-1M", "NOPE-NOT-A-PART"):
             self.assertRegex(stderr, rf"warning: {sku} NOT PRICED")
+        # Unit prices and totals stay out of the default (non-JSON) summary.
+        combined = stdout + stderr
+        for fragment in ("1234.56", "321", "3753", "3,753", "45.5", "100.00", "95.18"):
+            self.assertNotIn(fragment, combined)
+
+    def test_json_opt_in_still_includes_the_list_total(self):
+        code, stdout, _, _ = self.build("--price-list", "Fake Price List (USD)", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout)["pricing"]["list_total_before_discount"], "3753.12")
 
     def test_supplied_price_wins_and_is_not_restamped(self):
         spec = {"project": "Fake Priced", "client": "Fake Client", "vendor": "fakevendor",
@@ -311,6 +322,186 @@ class PriceFileSafety(PricingBase):
         fixtures.add_price_lists(paths["cache"])
         with self.assertRaises(modfile.ForbiddenFile):
             modfile.read_mod(paths["cache"] / "deploy" / "plist920001.mod")
+
+
+class NoGuessing(PricingBase):
+    def test_missing_entry_is_not_zero_and_does_not_use_a_nearby_sku(self):
+        # FAKE-SW-24A is in the list at 100; FAKE-DAC-1M has no entry.
+        spec = {"project": "Fake Priced", "client": "Fake Client", "vendor": "fakevendor",
+                "sites": [{"name": "Site 1", "lines": [
+                    {"sku": "FAKE-DAC-1M", "qty": 2},
+                    {"sku": "FAKE-SW-24A", "qty": 1}]}]}
+        code, _, stderr, out = self.build("--price-list", "920001", spec=spec)
+        self.assertEqual(code, 0, stderr)
+        ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
+        rows = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
+        dac, sw = rows["FAKE-DAC-1M"], rows["FAKE-SW-24A"]
+        self.assertIn(ws.cell(dac, 5).value, (None, ""))
+        self.assertNotEqual(ws.cell(dac, 5).value, 0)
+        self.assertNotEqual(ws.cell(dac, 5).value, ws.cell(sw, 5).value)
+        self.assertTrue(ws.cell(dac, 11).value.startswith("NOT PRICED"))
+        self.assertEqual(ws.cell(sw, 5).value, 100)
+
+    def _refuse_list(self, mutate, needle):
+        args, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
+        mutate(paths["cache"] / "deploy" / "plist920001.mod")
+        out = self.dir / "out"
+        code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(SPEC)),
+                                  "--out", str(out), "--price-list", "920001")
+        self.assertEqual(code, 5, stderr)
+        self.assertIn(needle, stderr)
+        self.assertFalse((out / "Fake Client").exists())
+
+    def test_corrupt_mod_is_refused(self):
+        self._refuse_list(lambda p: p.write_bytes(b"not-an-intangi-wrapper"), "could not be read")
+
+    def test_truncated_mod_is_refused(self):
+        def chop(p):
+            data = p.read_bytes()
+            p.write_bytes(data[: max(40, len(data) // 4)])
+        self._refuse_list(chop, "could not be read")
+
+    def test_partially_parsed_mod_is_refused_not_partially_priced(self):
+        def break_last_detail(p):
+            from irisbom.modfile import read_price_mod, split_wrapper
+            import zlib
+            header, body = read_price_mod(p)
+            # Leave the first DETAIL intact, cut the last one open so a naive
+            # parser could still price the complete rows.
+            cut = body.rfind("</DETAIL>")
+            body = body[:cut] + body[cut + len("</DETAIL>"):]
+            raw = p.read_bytes()
+            start = next(i for i in range(len(raw) - 1) if raw[i] == 0x78 and raw[i + 1] in (0x01, 0x5E, 0x9C, 0xDA, 0x9D))
+            end = raw.rfind(b"</INTANGI_FILE_EX>")
+            p.write_bytes(raw[:start] + zlib.compress(body.encode(), 6) + raw[end:])
+        self._refuse_list(break_last_detail, "incomplete")
+
+    def test_currency_mismatch_is_refused(self):
+        def relabel(p):
+            from irisbom.modfile import read_price_mod
+            import zlib
+            header, body = read_price_mod(p)
+            body = body.replace("<CURCODE>840</CURCODE>", "<CURCODE>124</CURCODE>", 1)
+            raw = p.read_bytes()
+            start = next(i for i in range(len(raw) - 1) if raw[i] == 0x78 and raw[i + 1] in (0x01, 0x5E, 0x9C, 0xDA, 0x9D))
+            end = raw.rfind(b"</INTANGI_FILE_EX>")
+            p.write_bytes(raw[:start] + zlib.compress(body.encode(), 6) + raw[end:])
+        self._refuse_list(relabel, "currency mismatch")
+
+    def test_unit_mismatch_is_refused(self):
+        def add_units(p):
+            from irisbom.modfile import read_price_mod
+            import zlib
+            header, body = read_price_mod(p)
+            body = body.replace("</PRICELIST>", "<UOFM>4</UOFM>\n</PRICELIST>", 1)
+            body = body.replace("<UPRICE>1234.56</UPRICE>", "<UPRICE>1234.56</UPRICE>\n<UOFM>99</UOFM>", 1)
+            raw = p.read_bytes()
+            start = next(i for i in range(len(raw) - 1) if raw[i] == 0x78 and raw[i + 1] in (0x01, 0x5E, 0x9C, 0xDA, 0x9D))
+            end = raw.rfind(b"</INTANGI_FILE_EX>")
+            p.write_bytes(raw[:start] + zlib.compress(body.encode(), 6) + raw[end:])
+        self._refuse_list(add_units, "unit-of-measure mismatch")
+
+
+class PriceListIsNotAPath(PricingBase):
+    def test_path_like_names_do_not_open_files_outside_deploy(self):
+        args, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
+        outside = self.dir / "outside"
+        outside.mkdir()
+        bait = outside / "plist920001.mod"
+        bait.write_bytes(b"BAIT-DO-NOT-READ")
+        opened = []
+        real = Path.read_bytes
+
+        def spy(self_path):
+            opened.append(str(self_path.resolve()) if self_path.exists() else str(self_path))
+            return real(self_path)
+
+        wanted = [
+            str(bait),
+            str(paths["cache"] / "deploy" / "user.mod"),
+            "../user.mod",
+            "../deploy/user.mod",
+            str(outside),
+            "*",
+            "plist920001.mod",
+            "../../etc/passwd",
+        ]
+        with mock.patch.object(Path, "read_bytes", spy):
+            for name in wanted:
+                with self.subTest(name=name):
+                    out = self.dir / "out-path"
+                    if out.exists():
+                        for child in out.rglob("*"):
+                            if child.is_file():
+                                child.unlink()
+                    code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(SPEC)),
+                                              "--out", str(out), "--price-list", name)
+                    self.assertEqual(code, 5, stderr)
+                    self.assertFalse((out / "Fake Client").exists())
+        joined = "\n".join(opened)
+        self.assertNotIn(str(bait.resolve()), joined)
+        self.assertNotIn("/etc/passwd", joined)
+        for path in opened:
+            self.assertFalse(path.endswith("user.mod"), path)
+            self.assertFalse(path.endswith("BAIT-DO-NOT-READ"))
+            self.assertNotIn("/outside/", path)
+
+
+class CacheIsReadOnly(PricingBase):
+    def test_symlink_with_an_allowed_name_cannot_leave_deploy(self):
+        _, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
+        outside = self.dir / "outside"
+        outside.mkdir()
+        target = outside / "plist920007.mod"
+        target.write_bytes((paths["cache"] / "deploy" / "plist920001.mod").read_bytes())
+        link = paths["cache"] / "deploy" / "plist920007.mod"
+        link.symlink_to(target)
+        with self.assertRaises(modfile.ForbiddenFile):
+            modfile.read_price_file(link)
+
+    def test_cache_files_are_opened_read_only_and_left_unchanged(self):
+        args, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
+        cache = paths["cache"]
+        before = {p.resolve(): (p.stat().st_mtime_ns, p.stat().st_size, p.read_bytes())
+                  for p in cache.rglob("*") if p.is_file() and not p.is_symlink()}
+        for p in before:
+            os.chmod(p, 0o444)
+        modes = []
+        real_open = io.open
+
+        def spy(file, mode="r", *a, **kw):
+            path = Path(file)
+            try:
+                resolved = path.resolve()
+            except OSError:
+                resolved = path
+            if cache.resolve() in resolved.parents or resolved == cache.resolve():
+                modes.append((str(resolved), mode))
+                if any(c in str(mode) for c in "wxa+"):
+                    raise AssertionError(f"cache opened for write: {resolved} mode={mode}")
+            return real_open(file, mode, *a, **kw)
+
+        out = self.dir / "out"
+        with mock.patch("io.open", spy):
+            code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(SPEC)),
+                                      "--out", str(out), "--price-list", "920001")
+        self.assertEqual(code, 0, stderr)
+        after = {p.resolve(): (p.stat().st_mtime_ns, p.stat().st_size, p.read_bytes())
+                 for p in cache.rglob("*") if p.is_file() and not p.is_symlink()}
+        self.assertEqual(before, after)
+        self.assertTrue(modes, "expected the cache to be opened for read")
+        for _, mode in modes:
+            self.assertIn("r", mode)
+            self.assertFalse(any(c in mode for c in "wxa+"), mode)
+        src = "".join(q.read_text() for q in (Path(__file__).resolve().parents[1] / "scripts" / "irisbom").glob("*.py"))
+        self.assertNotIn("import fcntl", src)
+        self.assertNotIn("flock", src)
+        self.assertNotIn("lockf", src)
+
 
 
 if __name__ == "__main__":

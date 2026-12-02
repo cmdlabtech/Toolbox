@@ -118,14 +118,14 @@ to also check specific SKUs resolve.
 
 - Budgetary only. Prices are blank unless you supply them or name a price
   list, and then they are list prices, not a quote.
-- Price lists are vendor data under your own Iris license. The prices go into
-  the files you ask for and nowhere else. Check your terms before sharing
-  priced output.
+- Price lists are subject to the terms of your Intangi Iris license and of
+  the vendor that published the list (for example, HPE or Juniper), including
+  any confidentiality terms. Neither this tool nor CMDLAB grants you any
+  rights in those price lists. You are responsible for reviewing those terms
+  before using or sharing priced output. Do not share the private index or
+  priced files where those terms forbid it.
 - The `.isf` layout is inferred, not published by Intangi, and may change.
   Generated projects are simplified; open them in Iris and check them.
-- You are responsible for your own Iris license and vendor catalog terms,
-  including confidentiality. Don't share the index or outputs where those
-  terms forbid it.
 
 ## Support
 

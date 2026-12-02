@@ -166,9 +166,11 @@ and check each device's model, regulatory domain, and power cords.
   `deploy/plist<id>.mod` the user named. The tool never reads account files
   (`user.mod`, `deploy.mod`, anything else in `deploy/`) or saved projects
   (`systems/`), and never contacts Intangi or any other server.
-- Prices are vendor data from the user's own Iris. They go only into the files
-  the user asked for. Never paste prices into chat beyond what the user asked
-  to see, and never commit priced output or a price list to a repository.
-- The user is responsible for complying with their own Iris license and
-  vendor catalog terms, including any confidentiality terms. Keep generated
-  indexes and outputs private where those terms require it.
+- Prices are subject to the terms of the user's Intangi Iris license and of
+  the vendor that published the list (for example, HPE or Juniper), including
+  any confidentiality terms. Neither this tool nor CMDLAB grants any rights
+  in those price lists. Tell the user to review those terms before using or
+  sharing priced output. Never paste prices into chat beyond what the user
+  asked to see, and never commit priced output or a price list to a
+  repository. Keep generated indexes and outputs private where those terms
+  require it.

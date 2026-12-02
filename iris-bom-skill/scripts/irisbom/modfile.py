@@ -45,14 +45,23 @@ PRICE_FILE_NAMES = re.compile(r"^(plist\d+\.mod|price_\d+_\d+\.idx)$", re.I)
 
 
 def read_price_file(path: Path) -> bytes:
-    """Read one allow-listed price file from the Iris cache's deploy/ folder."""
+    """Read one allow-listed price file from the Iris cache's deploy/ folder.
+
+    The path (and the file it resolves to) must be named like a price file and
+    must live in the same directory named deploy/. A symlink that leaves that
+    folder is refused. The file is opened for reading only.
+    """
     p = Path(path)
-    for candidate in (p, p.resolve()):
-        if not PRICE_FILE_NAMES.match(candidate.name):
-            raise ForbiddenFile(f"not a price-list file: {p.name}")
+    if not PRICE_FILE_NAMES.match(p.name):
+        raise ForbiddenFile(f"not a price-list file: {p.name}")
     if p.parent.name.lower() != "deploy":
         raise ForbiddenFile(f"price files are only read from the cache's deploy folder: {p}")
-    return p.read_bytes()
+    resolved = p.resolve()
+    if not PRICE_FILE_NAMES.match(resolved.name):
+        raise ForbiddenFile(f"not a price-list file: {p.name}")
+    if resolved.parent != p.parent.resolve() or resolved.parent.name.lower() != "deploy":
+        raise ForbiddenFile(f"price files are only read from the cache's deploy folder: {p}")
+    return resolved.read_bytes()
 
 
 def read_price_mod(path: Path) -> tuple[str, str]:
