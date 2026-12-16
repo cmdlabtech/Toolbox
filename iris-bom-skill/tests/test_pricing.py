@@ -389,7 +389,8 @@ class NoGuessing(PricingBase):
             p.write_bytes(raw[:start] + zlib.compress(body.encode(), 6) + raw[end:])
         self._refuse_list(relabel, "currency mismatch")
 
-    def test_unit_mismatch_is_refused(self):
+    def test_unit_mismatch_on_a_requested_sku_leaves_that_sku_unpriced(self):
+        # Was test_unit_mismatch_is_refused: a bad unit now costs only that part its price.
         def add_units(p):
             from irisbom.modfile import read_price_mod
             import zlib
@@ -400,7 +401,64 @@ class NoGuessing(PricingBase):
             start = next(i for i in range(len(raw) - 1) if raw[i] == 0x78 and raw[i + 1] in (0x01, 0x5E, 0x9C, 0xDA, 0x9D))
             end = raw.rfind(b"</INTANGI_FILE_EX>")
             p.write_bytes(raw[:start] + zlib.compress(body.encode(), 6) + raw[end:])
-        self._refuse_list(add_units, "unit-of-measure mismatch")
+        args, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
+        add_units(paths["cache"] / "deploy" / "plist920001.mod")
+        out = self.dir / "out"
+        code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(SPEC)),
+                                  "--out", str(out), "--price-list", "920001", "--format", "both")
+        self.assertEqual(code, 0, stderr)
+        self.assertRegex(stderr, r"warning: FAKE-SW-24B NOT PRICED: .*unit-of-measure mismatch for this part")
+        self.assertNotIn("was not used", stderr)
+        self.assertNotIn("FAKE-SW-24B skipped", stderr)
+        folder = out / "Fake Client"
+        ws = load_workbook(folder / "Fake-Priced-bom.xlsx")["Composite"]
+        xl = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
+        row = xl["FAKE-SW-24B"]
+        self.assertIn(ws.cell(row, 5).value, (None, ""))
+        self.assertTrue(ws.cell(row, 11).value.startswith("NOT PRICED"))
+        self.assertIn("unit-of-measure mismatch", ws.cell(row, 11).value)
+        self.assertEqual(ws.cell(xl["FAKEAP7-US"], 5).value, 321)
+        csv_rows = self.rows(folder / "Fake-Priced-bom.csv")
+        self.assertEqual(csv_rows["FAKE-SW-24B"][4], "")
+        self.assertIn("unit-of-measure mismatch", csv_rows["FAKE-SW-24B"][10])
+        self.assertEqual(csv_rows["FAKEAP7-US"][4], "321.00")
+
+
+class UnitMismatchOnUnrelatedRow(PricingBase):
+    """A bad unit on a row the BOM does not ask for must not cost the BOM its prices."""
+
+    def setUp(self):
+        super().setUp()
+        self.args, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
+        self.out = self.dir / "out"
+        fixtures.add_unrelated_unit_mismatch_row(paths["cache"])
+
+    def build_both(self):
+        return run_cli(*self.args, "build", "--spec", str(self.write_spec(SPEC)),
+                       "--out", str(self.out), "--price-list", "920001", "--format", "both")
+
+    def test_valid_bom_skus_are_priced_in_xlsx_and_csv(self):
+        code, _, stderr = self.build_both()
+        self.assertEqual(code, 0, stderr)
+        folder = self.out / "Fake Client"
+        ws = load_workbook(folder / "Fake-Priced-bom.xlsx")["Composite"]
+        xl = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
+        self.assertEqual(ws.cell(xl["FAKE-SW-24B"], 5).value, 1234.56)
+        self.assertEqual(ws.cell(xl["FAKE-SW-24B"], 10).value, "Fake Price List (USD)")
+        self.assertEqual(ws.cell(xl["FAKEAP7-US"], 5).value, 321)
+        csv_rows = self.rows(folder / "Fake-Priced-bom.csv")
+        self.assertEqual(csv_rows["FAKE-SW-24B"][4], "1234.56")
+        self.assertEqual(csv_rows["FAKE-SW-24B"][9], "Fake Price List (USD)")
+        self.assertEqual(csv_rows["FAKEAP7-US"][4], "321.00")
+
+    def test_skipped_unrelated_row_is_named_in_a_warning(self):
+        code, _, stderr = self.build_both()
+        self.assertEqual(code, 0, stderr)
+        self.assertRegex(stderr, r"warning: FAKE-MISC-9 skipped: .*unit-of-measure mismatch")
+        self.assertNotIn("was not used", stderr)
+        self.assertNotIn("FAKE-MISC-9 NOT PRICED", stderr)
 
 
 class PriceListIsNotAPath(PricingBase):
