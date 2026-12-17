@@ -227,3 +227,34 @@ def add_price_lists(cache: Path) -> None:
         ("920003", FAKE_UNDOWNLOADED_LIST, "20001203101500"),
     ]))
     (deploy / "deploy.mod").write_bytes(b"FAKE-DEPLOY-DO-NOT-READ")
+
+
+def _rewrite_body(path: Path, edit) -> None:
+    from irisbom.modfile import read_price_mod
+    _, body = read_price_mod(path)
+    raw = path.read_bytes()
+    start = next(i for i in range(len(raw) - 1) if raw[i] == 0x78 and raw[i + 1] in (0x01, 0x5E, 0x9C, 0xDA, 0x9D))
+    end = raw.rfind(b"</INTANGI_FILE_EX>")
+    path.write_bytes(raw[:start] + zlib.compress(edit(body).encode(), 6) + raw[end:])
+
+
+def add_unrelated_unit_mismatch_row(cache: Path) -> None:
+    """Give the fake USD list a unit, and add FAKE-MISC-9, a made-up part that no test BOM uses,
+    priced per a different unit (99 instead of the list's 4). Also adds it to the fake part catalog."""
+    cache = Path(cache)
+    part = cache / "part" / "part_1.mod"
+    raw = part.read_bytes()
+    start = next(i for i in range(len(raw) - 1) if raw[i] == 0x78 and raw[i + 1] in (0x01, 0x5E, 0x9C, 0xDA, 0x9D))
+    end = raw.rfind(b"</INTANGI_FILE_EX>")
+    body = zlib.decompress(raw[start:end]).decode()
+    body += "<PART>\n" + _leafs(PARTID="910099", PARTNUMBER="FAKE-MISC-9", DESCRIPTION="Fake unrelated part",
+                             MANUFACTURERID="99") + "</PART>\n"
+    part.write_bytes(raw[:start] + zlib.compress(body.encode(), 6) + raw[end:])
+
+    def edit(body: str) -> str:
+        body = body.replace("</PRICELIST>", "<UOFM>4</UOFM>\n</PRICELIST>", 1)
+        row = ("<DETAIL>\n" + _leafs(LISTID="920001", PARTID="910099", DETAILID="1", UPRICE="7.25", UOFM="99")
+               + "</DETAIL>\n")
+        return body.replace("</DETAILS>", row + "</DETAILS>", 1)
+
+    _rewrite_body(cache / "deploy" / "plist920001.mod", edit)
