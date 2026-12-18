@@ -42,6 +42,7 @@
 | **[ClearPass Endpoint Console](clearpass-endpoint-console/)** | Bulk / manual MAC import into Policy Manager endpoints and Guest devices | [Open console](clearpass-endpoint-console/) · [Docs](clearpass-endpoint-console/) |
 | **[Iris BOM skill](iris-bom-skill/)** | Agent skill that builds Iris-style BOM exports (and, on request, an Iris project file) from a part list using your own local Intangi Iris install; no catalog data included. Unofficial | [Docs](iris-bom-skill/) |
 | **[ClearPass CertKit notes](clearpass-certkit/)** | Ops checklist for CertKit → ClearPass certificate deploy + ISRG Root X1 PEM | [Docs](clearpass-certkit/) |
+| **[Home Assistant Ask Grok Bot Voice Bridge](ha-ask-grok-bot/)** | Bridge a Home Assistant Voice satellite to your Grok Bots through an async webhook, with the spoken reply announced back on the satellite | [Docs](ha-ask-grok-bot/) |
 
 ---
 
