@@ -1,0 +1,8 @@
+# Snippet for your Home Assistant configuration.yaml.
+# Merge the shell_command entry into an existing shell_command: block if you have one.
+shell_command:
+  ha_ask_grok_bot: >-
+    curl -sS -m 15 -X POST "https://api2.cursor.sh/automations/webhook/<your-routine-webhook-id>"
+    -H "Content-Type: application/json"
+    -H "Authorization: {{ auth }}"
+    --data '{{ payload }}'

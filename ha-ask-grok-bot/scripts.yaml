@@ -1,0 +1,29 @@
+# Snippet for your Home Assistant scripts.yaml (or add it from Settings > Automations & scenes > Scripts).
+ask_grok_bot:
+  alias: Ask Grok Bot
+  description: >-
+    Send a request to your hub bot and your Grok Bots asynchronously. Returns a
+    handoff confirmation immediately while the hub bot prepares the spoken reply
+    to announce back on the Assist satellite.
+  fields:
+    text:
+      name: Request
+      description: The request to send to your hub bot and your Grok Bots.
+      required: true
+      selector:
+        text:
+  sequence:
+    - action: shell_command.ha_ask_grok_bot
+      data:
+        auth: !secret grok_bot_webhook_auth
+        payload: '{{ {"text": text, "source": "voice-satellite"} | to_json }}'
+    - variables:
+        result:
+          status: sent
+          message: >-
+            Request sent to your hub bot and your Grok Bots asynchronously.
+            Tell the user you sent it to the hub bot and the answer will be
+            announced on the voice satellite in a moment. Do not say no
+            information was returned.
+    - stop: Sent to hub bot
+      response_variable: result

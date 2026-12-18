@@ -1,0 +1,2 @@
+# Real Home Assistant secrets must never be committed
+secrets.yaml
