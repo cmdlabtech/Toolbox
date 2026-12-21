@@ -86,7 +86,11 @@ def equipment_properties(
     index: dict[str, Any],
     region: str,
     country_numb: str,
+    bundle: Optional[dict[str, Any]] = None,
 ) -> Choice:
+    """bundle, when given, is a resolved pre-configured bundle or selection
+    picker option: {"option": option text, "hardware": hardware SKU or "",
+    "picker": picker label regex or None for "Pre-Configured Bundles"}."""
     out = Choice()
     if model.path is None:
         out.errors.append(f"{sku}: product model file for this product is not in your Iris cache")
@@ -105,13 +109,23 @@ def equipment_properties(
     # 2. Model picker
     pickers = model.find(SELECT_LABEL, include_sub=False)
     if pickers:
-        targets = [t for t in (line.get("model_option"), sku, catalog.strip_region(sku, region)) if t]
+        if bundle is not None:
+            # A bundle SKU is not a model option; the model is the hardware.
+            hardware = bundle.get("hardware") or ""
+            targets = [t for t in (line.get("model_option"), hardware) if t]
+            if not targets:
+                out.errors.append(
+                    f"{sku}: could not tell which hardware this pre-configured bundle belongs to; "
+                    "set model_option on the line to the exact 'Select Model' option text shown in Iris"
+                )
+        else:
+            targets = [t for t in (line.get("model_option"), sku, catalog.strip_region(sku, region)) if t]
         matched: list[tuple[PropDef, str, str]] = []
         for p in pickers:
             opt = _match_option(p, targets, sku)
             if opt is not None:
                 matched.append((p, opt.label, opt.code))
-        if not matched:
+        if not matched and not (bundle is not None and not targets):
             out.errors.append(
                 f"{sku}: no option in {', '.join(repr(p.label) for p in pickers)} matches "
                 f"{' / '.join(targets)}; set model_option on the line to the exact option text shown in Iris"
@@ -123,6 +137,26 @@ def equipment_properties(
                     out.props.append(prop_out(p, "", ""))
             for p, label, code in matched:
                 out.props.append(prop_out(p, label, code))
+
+    # 2b. Pre-configured bundle picker
+    if bundle is not None:
+        option = bundle.get("option") or ""
+        picker_label = bundle.get("picker") or catalog.BUNDLE_LABEL
+        picker_name = bundle.get("picker_name") or "Pre-Configured Bundles"
+        bundle_pickers = model.find(picker_label, include_sub=False)
+        chosen = [(p, p.option_by_label(option)) for p in bundle_pickers]
+        chosen = [(p, o) for p, o in chosen if o is not None]
+        if not bundle_pickers:
+            out.errors.append(f"{sku}: this product model has no '{picker_name}' picker")
+        elif not chosen:
+            out.errors.append(f"{sku}: no '{picker_name}' option is labeled {option!r}")
+        else:
+            hit = {id(p) for p, _ in chosen}
+            for p in bundle_pickers:
+                if id(p) not in hit:
+                    out.props.append(prop_out(p, "", ""))
+            for p, o in chosen:
+                out.props.append(prop_out(p, o.label, o.code))
 
     # 3. Power cords (per slot)
     selectors = model.find(CORD_SEL)

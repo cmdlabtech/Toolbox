@@ -146,6 +146,92 @@ python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --isf --te
   see the option texts from the user's own model.
 - Existing files are never overwritten; a numbered copy is written instead.
 
+## Picker-first placement
+
+When an `.isf` is built, every spec line is resolved through Iris products
+and their product selection pickers before it can become a loose part under
+Miscellaneous Parts. The checks run in this order, and the first match wins:
+
+1. The SKU is a configurable product in the Iris product list.
+2. The SKU is an option of a `Select Model` picker.
+3. The SKU is an option of a `Pre-Configured Bundles` picker (including the
+   `B-` prefixed orderable part of an unprefixed option).
+4. The SKU is an option of another picker that chooses which unit the
+   product is, such as `Select Configuration`, `Select Bundle`,
+   `Select Edition`, or `Chassis / Bundle`. The line is placed as that
+   product's device, `Select Model` is set to the product's hardware, and
+   that picker is set to the matching option.
+
+A line that matches at step 3 or 4 keeps its own SKU on the device and in
+the `.xlsx`, `.csv`, and Juniper CSV exports. No separate hardware line is
+added.
+
+Step 4 has these safety rules:
+
+- Only the exact option text matches (or `B-` plus the option text). Part
+  numbers mentioned inside option descriptions are not used.
+- Add-on pickers are never used to place a device. That includes pickers for
+  optics and transceivers, cables, power, rack kits, mounting, licenses,
+  subscriptions, support, and accessories, and child lines of a device are
+  never resolved on their own.
+- If the option appears in such a picker on more than one product, or
+  matches more than one option on its product, nothing is guessed. The line
+  is placed as a loose part and a `warning:` line explains why. Set
+  `family_sku` (and `model_option`) on the line to place it as a device.
+
+Loose-part fallback: optics, cables, power cords, mounts, licenses,
+subscriptions, and support SKUs are normally loose parts and are placed
+without a warning. Any other SKU that ends up under Miscellaneous Parts
+prints a `warning:` line, and an SRX SKU always does. Repeat every warning
+to the user.
+
+## Juniper SRX firewalls and pre-configured bundles
+
+Juniper SRX firewalls are configurable products in Iris (for example
+`SRX1600-AC` or `SRX4300-AC`). Their `B-SRX*` orderable bundles, such as
+`B-SRX1600-AC-EPRO3`, are parts rather than products. Each bundle is the
+orderable part behind an option in the product's `Pre-Configured Bundles`
+picker, and that option is written without the `B-` prefix
+(`SRX1600-AC-EPRO3`).
+
+When an `.isf` is built, a spec line whose SKU matches a
+`Pre-Configured Bundles` option is placed as the matching SRX hardware
+device, not as a loose part:
+
+- The device uses the SRX product and the hardware part.
+- `Select Model` is set to the hardware (for example `SRX1600-AC`).
+- `Pre-Configured Bundles` is set to the bundle option (for example
+  `SRX1600-AC-EPRO3`).
+- Power cords are set for the region, as on other devices.
+
+The `.xlsx`, `.csv`, and Juniper CSV exports keep the bundle SKU from the
+spec, with its quantity, duration, and list price. No separate bare-chassis
+line is added.
+
+If an SRX SKU (a SKU starting with `SRX` or `B-SRX`) cannot be matched to an
+SRX product or bundle option, it is still placed as a loose part under
+Miscellaneous Parts, and the build prints a `warning:` line that says so.
+Check any such line in Iris.
+
+Spec example:
+
+```json
+{
+  "project": "Firewall refresh",
+  "client": "Example Client",
+  "vendor": "juniper",
+  "region": "US",
+  "sites": [
+    {"name": "Firewall", "lines": [
+      {"sku": "B-SRX1600-AC-EPRO3", "qty": 1, "duration": "36"}
+    ]}
+  ]
+}
+```
+
+To see how a bundle resolves, run `lookup B-SRX1600-AC-EPRO3`. To see the
+picker options, run `inspect SRX1600-AC --filter "select|bundle|cord"`.
+
 ## Step 5: report back
 
 Tell the user which files were written and repeat any `note:`, `warning:`,

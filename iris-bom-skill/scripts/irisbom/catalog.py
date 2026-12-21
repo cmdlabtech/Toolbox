@@ -26,9 +26,37 @@ from typing import Any, Iterable, Optional
 
 from . import modfile
 
-INDEX_VERSION = 1
+INDEX_VERSION = 3
 SELECT_LABEL = re.compile(r"^\s*select[\s_]*model[\s_]*:?\s*$", re.I)
 QTY_LABEL = re.compile(r"^\s*quantity multiplier\s*$", re.I)
+# Juniper SRX firewall products pick a bundled hardware/service SKU here.
+BUNDLE_LABEL = re.compile(r"^\s*pre[\s_-]*configured\s+bundles?\s*:?\s*$", re.I)
+# Orderable bundle parts carry a "B-" prefix that the picker option omits
+# (part B-SRX1600-AC-EPRO3 is the option SRX1600-AC-EPRO3).
+BUNDLE_PART_PREFIX = "B-"
+SRX_SKU = re.compile(r"^(?:B-)?SRX\d", re.I)
+# Other pickers that choose which unit a product is (checked only after the
+# product list, "Select Model", and "Pre-Configured Bundles").
+SELECTION_LABEL = re.compile(
+    r"^\s*(?:select|choose)\s+(?:the\s+)?(?:configuration|config|bundle|chassis|edition|platform|base\s+model)\b.*$"
+    r"|^\s*(?:chassis|model)\s*/\s*(?:bundle|chassis|model)\s*:?\s*$"
+    r"|^\s*(?:bundle|chassis)\s+(?:selection|configuration)\s*:?\s*$",
+    re.I,
+)
+# Pickers that add parts to a device rather than choose the device itself.
+ADDON_WORDS = re.compile(
+    r"optic|transceiver|sfp|qsfp|dac|cable|cord|power|psu|rack|mount|bracket|licen|subscri|"
+    r"support|service|accessor|antenna|fan|memory|storage|software|feature|add-?on|upgrade|filter",
+    re.I,
+)
+# Loose parts whose catalog description reads like an add-on are expected
+# under Miscellaneous Parts; anything else that lands there is unexpected.
+LOOSE_OK_SKU = re.compile(r"optic|sfp|qsfp|dac|cbl|cable|cord|pwr|mount|bracket|rack|kit|licen", re.I)
+LOOSE_OK_TEXT = re.compile(
+    r"optic|transceiver|\bSFP|QSFP|\bDAC\b|cable|cord|mount|bracket|rack|licen[cs]e|subscription|"
+    r"support|service|care|warrant|accessor|antenna|injector|adapter|memory|fan",
+    re.I,
+)
 # Things inside option labels/tooltips that look like orderable part numbers.
 SKU_TOKEN = re.compile(r"\b[A-Z0-9]{2,}(?:-[A-Z0-9]+)+\b|\b[A-Z]{1,3}\d{3,4}[A-Z]{1,2}\b")
 
@@ -94,6 +122,9 @@ def build_index(cache: Path) -> dict[str, Any]:
         "products": {},
         "manufacturers": {},
         "select_options": {},
+        "bundle_options": {},
+        "selection_options": {},
+        "product_skus": {},
         "countries": {},
         "localization": [],
         "qty_property": None,
@@ -112,6 +143,9 @@ def build_index(cache: Path) -> dict[str, Any]:
             pid = modfile.field(item, "PRODUCTID")
             if not pn or not pid:
                 continue
+            ids = data["product_skus"].setdefault(pid, [])
+            if pn not in ids:
+                ids.append(pn)
             data["products"].setdefault(
                 pn.upper(),
                 {
@@ -192,6 +226,36 @@ def _index_model(productid: str, modelver: str, body: str, data: dict[str, Any])
                 "flags": modfile.field(top, "PROPFLAGSDEF") or "0",
                 "source": f"prod{productid}_{modelver}",
             }
+        if is_selection_picker(label or ""):
+            for opt in modfile.iter_blocks(prop, "OPTION"):
+                olabel = modfile.field(opt, "LABEL").strip()
+                if not olabel:
+                    continue
+                # Exact option text only: tokens inside descriptions are not keys.
+                keys = {olabel.upper()}
+                if not olabel.upper().startswith(BUNDLE_PART_PREFIX):
+                    keys.add(BUNDLE_PART_PREFIX + olabel.upper())
+                for key in keys:
+                    bucket = data["selection_options"].setdefault(key, [])
+                    ref = {"productid": productid, "modelver": modelver, "option": olabel, "picker": label.strip()}
+                    if ref not in bucket:
+                        bucket.append(ref)
+            continue
+        if BUNDLE_LABEL.match(label or ""):
+            for opt in modfile.iter_blocks(prop, "OPTION"):
+                olabel = modfile.field(opt, "LABEL").strip()
+                if not olabel:
+                    continue
+                keys = {olabel.upper()}
+                keys |= {t.upper() for t in SKU_TOKEN.findall(f"{olabel} {modfile.field(opt, 'TOOLTIP')}".upper())}
+                if not olabel.upper().startswith(BUNDLE_PART_PREFIX):
+                    keys.add(BUNDLE_PART_PREFIX + olabel.upper())
+                for key in keys:
+                    bucket = data["bundle_options"].setdefault(key, [])
+                    ref = {"productid": productid, "modelver": modelver, "option": olabel}
+                    if ref not in bucket:
+                        bucket.append(ref)
+            continue
         if not SELECT_LABEL.match(label or ""):
             continue
         for opt in modfile.iter_blocks(prop, "OPTION"):
@@ -247,7 +311,83 @@ def resolve_product(
                 f"{sku} appears as a model option in {len(refs)} products; "
                 "set family_sku on the line to pick one"
             )
+    for candidate in _candidates(key, region):
+        refs = index.get("bundle_options", {}).get(candidate) or []
+        products = {(r["productid"], r["modelver"]) for r in refs}
+        if len(products) == 1:
+            ref = dict(refs[0])
+            ref["bundle_option"] = ref.pop("option")
+            ref["bundle_sku"] = (sku or "").strip()
+            ref["hardware_sku"] = hardware_sku(index, ref["productid"], ref["bundle_option"])
+            return ref, f"pre-configured bundle option {ref['bundle_option']}"
+        if len(products) > 1:
+            return None, (
+                f"{sku} appears as a pre-configured bundle option in {len(products)} products; "
+                "set family_sku on the line to pick one"
+            )
+    selection_notes: list[str] = []
+    for candidate in _candidates(key, region):
+        refs = index.get("selection_options", {}).get(candidate) or []
+        products = {(r["productid"], r["modelver"]) for r in refs}
+        if not products:
+            continue
+        if len(products) > 1:
+            selection_notes.append(
+                f"{sku} appears in a selection picker of {len(products)} products; "
+                "set family_sku and model_option on the line to place it as a device"
+            )
+            break
+        options = {r["option"] for r in refs}
+        pickers = {r["picker"] for r in refs}
+        if len(options) > 1 or len(pickers) > 1:
+            selection_notes.append(
+                f"{sku} matches more than one selection option on its product "
+                f"({'; '.join(sorted(options))}); set model_option on the line to pick one"
+            )
+            break
+        ref = dict(refs[0])
+        ref["selection_option"] = ref.pop("option")
+        ref["selection_picker"] = ref.pop("picker")
+        ref["hardware_sku"] = hardware_sku(index, ref["productid"], ref["selection_option"])
+        return ref, f"selection picker '{ref['selection_picker']}' option {ref['selection_option']}"
+    if selection_notes:
+        return None, "not a configurable product; " + selection_notes[0]
     return None, "not a configurable product"
+
+
+def is_selection_picker(label: str) -> bool:
+    """A picker that chooses which unit a product is, other than the model and
+    pre-configured bundle pickers, and not an add-on picker."""
+    text = label or ""
+    if SELECT_LABEL.match(text) or BUNDLE_LABEL.match(text):
+        return False
+    return bool(SELECTION_LABEL.match(text)) and not ADDON_WORDS.search(text)
+
+
+def expected_loose_part(index: dict[str, Any], sku: str, description: str = "") -> bool:
+    """True when a loose part is an ordinary accessory, license, or service."""
+    rec = part(index, sku) or {}
+    text = f"{description or ''} {rec.get('description') or ''}"
+    return bool(LOOSE_OK_SKU.search(sku or "") or LOOSE_OK_TEXT.search(text))
+
+
+def hardware_sku(index: dict[str, Any], productid: str, option: str) -> str:
+    """The product-list SKU (hardware) of a product that offers a bundle option.
+
+    When a product is listed under several SKUs, the longest one that starts
+    the option text wins (SRX1600-AC for option SRX1600-AC-EPRO3). Returns ""
+    when the product list does not name the product.
+    """
+    skus = list(index.get("product_skus", {}).get(str(productid)) or [])
+    if len(skus) <= 1:
+        return skus[0] if skus else ""
+    want = (option or "").upper()
+    fits = [s for s in skus if want.startswith(s.upper())]
+    return max(fits, key=len) if fits else ""
+
+
+def is_srx_sku(sku: str) -> bool:
+    return bool(SRX_SKU.match((sku or "").strip()))
 
 
 def _candidates(key: str, region: str) -> list[str]:

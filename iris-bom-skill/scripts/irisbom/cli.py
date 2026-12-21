@@ -275,6 +275,7 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
                 country_name = configure.region_country_name(region, args.country)
                 country_numb = catalog.country_number(index, country_name) if country_name else ""
                 store = ModelStore(cache, learned=template.learned)
+                isf_warnings: list[str] = []
                 try:
                     data, notes, errors = isf.build_isf(
                         project_name=str(spec.get("project") or base),
@@ -285,12 +286,14 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
                         region=region,
                         country_numb=country_numb,
                         allow_partial=args.allow_partial,
+                        warnings=isf_warnings,
                     )
                 except isf.TemplateError as exc:
                     summary["errors"].append(str(exc))
                     code = EXIT_USAGE
                 else:
                     summary["notes"] += notes
+                    summary["warnings"] += isf_warnings
                     summary["errors"] += errors
                     if errors and not args.allow_partial:
                         summary["errors"].append(".isf not written because some lines failed (see above)")
