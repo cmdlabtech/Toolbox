@@ -227,3 +227,72 @@ def add_price_lists(cache: Path) -> None:
         ("920003", FAKE_UNDOWNLOADED_LIST, "20001203101500"),
     ]))
     (deploy / "deploy.mod").write_bytes(b"FAKE-DEPLOY-DO-NOT-READ")
+
+
+# ---------------------------------------------------------------- SRX firewalls
+# Fake SRX-style products. Ids start with 9 and every option code is invented.
+# The layout mirrors what the real catalog does: the SRX hardware is the
+# configurable product, its "Pre-Configured Bundles" picker lists options
+# without the "B-" prefix, and the orderable part adds "B-". The power-cord
+# sub-model is referenced by PRODID.
+
+SRX_PARTS = {
+    "SRX1600-AC": ("920001", "Fake SRX1600 firewall, AC power", "99"),
+    "B-SRX1600-AC-EPRO3": ("920002", "Fake 3 year bundle with SRX1600-AC hardware", "99"),
+    "SRX4300-AC": ("920003", "Fake SRX4300 firewall, AC power", "99"),
+    "B-SRX4300-AC-DCTP5": ("920004", "Fake 5 year bundle with SRX4300-AC hardware", "99"),
+    "B-SRX1600-AC-NOPE9": ("920005", "Fake SRX bundle that no picker lists", "99"),
+    "SRX1500-SYS-JB-AC": ("920006", "Fake SRX1500 system listed only as a part", "99"),
+}
+
+
+def add_srx(cache: Path) -> None:
+    cache = Path(cache)
+    listing = "".join(
+        "<LISTINGITEM>\n" + _leafs(PARTNUMBER=sku, PRODUCTID=pid, MODELVER="1",
+                                   LABEL=label, TYPELABEL="Firewall", MANUNAME="Fakevendor Networks")
+        + "</LISTINGITEM>\n"
+        for sku, pid, label in (
+            ("SRX1600-AC", "900201", "Fake SRX1600 Firewall"),
+            ("SRX4300-AC", "900202", "Fake SRX4300 Firewall"),
+        )
+    )
+    (cache / "misc" / "prodlist_8.mod").write_bytes(wrap(listing))
+    with (cache / "part" / "part_2.mod").open("wb") as fh:
+        fh.write(wrap("".join(
+            "<PART>\n" + _leafs(PARTID=pid, PARTNUMBER=sku, DESCRIPTION=desc, MANUFACTURERID=mid) + "</PART>\n"
+            for sku, (pid, desc, mid) in SRX_PARTS.items())))
+
+    def firewall(hw, bundles):
+        props = (
+            _prop("941", "Select Model", flags="9041", options=[("981", hw, "")])
+            + _prop("942", "Pre-Configured Bundles", flags="9042",
+                    options=[(str(985 + i), b, "") for i, b in enumerate(bundles)])
+        )
+        subs = "<SUBMODEL>\n" + _leafs(PRODID="900209", MODELVER="1", INSTANCE="2") + "</SUBMODEL>\n"
+        return _model(props, subs)
+
+    (cache / "prod" / "prod900201_1.mod").write_bytes(wrap(firewall(
+        "SRX1600-AC", ["SRX1600-AC-EPRO1", "SRX1600-AC-EPRO3"])))
+    (cache / "prod" / "prod900202_1.mod").write_bytes(wrap(firewall(
+        "SRX4300-AC", ["SRX4300-AC-DCTP5"])))
+    cord_props = (
+        _prop("31", "Power Cord Selection", flags="9101",
+              options=[("951", "Cord, EU, C13", ""), ("955", "Cord, US, C13", "")])
+        + _prop("32", "Power Cord Quantity", flags="9102")
+        + _prop("34", "Make Power Cords INCLUDED", flags="9104", options=[("971", "TRUE", ""), ("972", "FALSE", "")])
+    )
+    (cache / "prod" / "prod900209_1.mod").write_bytes(wrap(_model(cord_props)))
+
+
+def add_srx_prices(cache: Path) -> None:
+    """Fake list Fake SRX List (USD): B-SRX1600-AC-EPRO3 at 12345, SRX1600-AC at 40000."""
+    deploy = Path(cache) / "deploy"
+    deploy.mkdir(parents=True, exist_ok=True)
+    (deploy / "plist920009.mod").write_bytes(_plist("920009", "Fake SRX List (USD)", "840", [
+        ("920002", "12345", ""),
+        ("920001", "40000", ""),
+    ]))
+    (deploy / "price_108_20001231120000.idx").write_bytes(_price_index([
+        ("920009", "Fake SRX List (USD)", "20001205101500"),
+    ]))

@@ -176,11 +176,14 @@ def build_isf(
     country_numb: str,
     allow_partial: bool = False,
     when: Optional[datetime] = None,
+    warnings: Optional[list[str]] = None,
 ) -> tuple[bytes, list[str], list[str]]:
-    """Return (file bytes, notes, errors)."""
+    """Return (file bytes, notes, errors). Warnings are appended to the warnings list."""
     now = stamp(when)
     notes: list[str] = []
     errors: list[str] = []
+    if warnings is None:
+        warnings = []
     root = copy.deepcopy(template.iris.root)
 
     qty_prop = template.qty_prop or index.get("qty_property")
@@ -224,7 +227,7 @@ def build_isf(
             pass
         eq, misc, n_notes, n_errors = _site_contents(
             site.get("lines") or [], template, index, store, region, country_numb,
-            qty_prop, now, allow_partial, prefix=f"{name}: ",
+            qty_prop, now, allow_partial, prefix=f"{name}: ", warnings=warnings,
         )
         notes += n_notes
         errors += n_errors
@@ -252,7 +255,10 @@ def build_isf(
     return data, notes, errors
 
 
-def _site_contents(lines, template, index, store, region, country_numb, qty_prop, now, allow_partial, prefix):
+def _site_contents(lines, template, index, store, region, country_numb, qty_prop, now, allow_partial, prefix,
+                   warnings=None):
+    if warnings is None:
+        warnings = []
     notes: list[str] = []
     errors: list[str] = []
     roots: list[dict[str, Any]] = []
@@ -282,19 +288,33 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
             errors.append(f"{prefix}{sku} is not in your Iris part catalog; left out of the .isf")
             continue
         product, how = catalog.resolve_product(index, iris_sku, family_sku=rec.get("family_sku") or "", region=region)
+        if product is None and ("appears as a pre-configured bundle option" in how
+                                or "appears as a model option" in how):
+            errors.append(f"{prefix}{how}")
+            continue
         if product is None and rec.get("family_sku"):
             errors.append(f"{prefix}{sku}: {how}")
             continue
         if product is None:
-            if "appears as a model option" in how:
-                errors.append(f"{prefix}{how}")
-                continue
             if template.miscpart is None:
                 errors.append(
                     f"{prefix}{sku} is a loose part, and your template has no loose part to copy the "
                     "record layout from; add one loose accessory to the template project"
                 )
                 continue
+            if catalog.is_srx_sku(iris_sku):
+                warnings.append(
+                    f"{prefix}{sku} is an SRX SKU that did not match a configurable SRX product or a "
+                    "'Pre-Configured Bundles' option, so it was placed as a loose part under "
+                    "Miscellaneous Parts instead of as a firewall device"
+                )
+            elif not catalog.expected_loose_part(index, iris_sku, rec.get("description") or ""):
+                extra = how.split("; ", 1)[1] if "; " in how else (
+                    "it did not match a product or any product selection picker option")
+                warnings.append(
+                    f"{prefix}{sku} was placed as a loose part under Miscellaneous Parts: {extra}. "
+                    "If it should be a configured device, check it in Iris"
+                )
             node = copy.deepcopy(template.miscpart)
             _set(node, "MISCID", len(misc) + 1)
             _set(node, "PARTID", part["partid"])
@@ -304,10 +324,28 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
                 notes.append(f"{prefix}child {child['sku']} of loose part {sku} not placed")
             continue
 
+        bundle = None
+        device_part = part
+        if product.get("bundle_option") or product.get("selection_option"):
+            hardware = product.get("hardware_sku") or ""
+            if product.get("bundle_option"):
+                option, picker_name = product["bundle_option"], "Pre-Configured Bundles"
+                bundle = {"option": option, "hardware": hardware}
+            else:
+                option, picker_name = product["selection_option"], product["selection_picker"]
+                bundle = {"option": option, "hardware": hardware, "picker_name": picker_name,
+                          "picker": re.compile(rf"^\s*{re.escape(picker_name)}\s*$", re.I)}
+            hw_part = catalog.part(index, hardware) if hardware else None
+            if hw_part:
+                device_part = hw_part
+            notes.append(
+                f"{prefix}{sku} placed as {hardware or 'its'} device with '{picker_name}' "
+                f"set to {option} (exports keep {sku})"
+            )
         model = store.load(product["productid"], product.get("modelver") or "1")
         choice = configure.equipment_properties(
             sku=iris_sku, line=rec, model=model, children=rec["children"],
-            index=index, region=region, country_numb=country_numb,
+            index=index, region=region, country_numb=country_numb, bundle=bundle,
         )
         notes += [prefix + n for n in choice.notes]
         if choice.errors:
@@ -329,7 +367,7 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
         node.children = [c for c in node.children if c.children is None]
         _set(node, "EQUIPMENTID", n)
         _set(node, "INSTALLDATE", now)
-        _set(node, "PARTID", part["partid"])
+        _set(node, "PARTID", device_part["partid"])
         _set(node, "PRODUCTID", product["productid"])
         _set(node, "MODELVERSION", product.get("modelver") or "1")
         for tag, val in (("BV_POSITIONX", 100 + (n - 1) * 40), ("BV_POSITIONY", 160 + (0 if n % 2 else 80))):

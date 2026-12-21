@@ -182,7 +182,8 @@ def parse_submodels(body: str, parent_productid: str, store: ModelStore) -> tupl
         fields = modfile.leaf_fields(rec)
         prod_key = None
         for k, v in fields.items():
-            if ("PRODUCT" in k or "MODEL" in k) and "VER" not in k and v.isdigit() and v != parent_productid:
+            names_product = "PRODUCT" in k or "MODEL" in k or k == "PRODID"
+            if names_product and "VER" not in k and v.isdigit() and v != parent_productid:
                 if store.model_path(v, fields.get("MODELVER") or "1") is not None:
                     prod_key = k
                     break
@@ -199,7 +200,7 @@ def parse_submodels(body: str, parent_productid: str, store: ModelStore) -> tupl
         instance = None
         for want in _INSTANCE_KEYS:
             for k, v in fields.items():
-                if k == prod_key or "PRODUCT" in k or "VER" in k:
+                if k == prod_key or "PRODUCT" in k or "VER" in k or k == "PRODID":
                     continue
                 if want in k and v.isdigit() and 0 < int(v) < (1 << 15):
                     instance = int(v)
