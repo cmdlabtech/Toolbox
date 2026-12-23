@@ -13,12 +13,91 @@ filled in from a price list your Iris has already downloaded.
 
 Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
 
+## Install with Grok Bot
+
+To install this skill, copy one prompt into Grok Bot. Grok Bot downloads the
+folder onto the computer it is running on, installs the Python dependency,
+runs the preflight check, and saves the skill. You do not need to run any
+commands yourself.
+
+### Before you start
+
+Intangi Iris must be installed on the computer Grok Bot is running on, and
+it must have been opened once so that it has downloaded its catalogs. That
+computer also needs Python 3.9 or newer.
+
+If Iris is missing or has not downloaded its catalogs, the preflight check
+fails. Grok Bot then tells you, and you can install or open Iris and ask it
+to run the preflight again.
+
+### Setup prompt
+
+Copy this prompt and paste it into Grok Bot:
+
+```text
+Set up the iris-bom skill from https://github.com/cmdlabtech/Toolbox/tree/main/iris-bom-skill.
+
+Iris must be installed on the computer you are running on. If it is not, tell me and stop.
+
+1. Download the iris-bom-skill folder from the main branch of https://github.com/cmdlabtech/Toolbox and save it on the computer you are running on as a folder named iris-bom, keeping every file in it. If a copy is already there, tell me and ask before replacing it.
+2. Check that Python 3.9 or newer is installed. If it is not, tell me and stop.
+3. Install the dependency: python3 -m pip install --user openpyxl
+4. In the iris-bom folder, run the preflight: python3 scripts/iris_bom.py preflight
+5. Save the folder's SKILL.md as a skill named iris-bom, and remember the folder path so the skill's scripts can be run from it.
+6. Follow the README in that folder for any detail these steps do not cover.
+7. Tell me the result: where the folder is, whether openpyxl installed, whether the skill was saved, and the preflight output. If the preflight fails, tell me why.
+```
+
+### Update prompt
+
+An installed copy does not update itself. To get the latest version, copy
+this prompt and paste it into Grok Bot:
+
+```text
+Update my iris-bom skill from https://github.com/cmdlabtech/Toolbox/tree/main/iris-bom-skill.
+
+Iris must be installed on the computer you are running on. If it is not, tell me and stop.
+
+1. Download the latest iris-bom-skill folder from the main branch of https://github.com/cmdlabtech/Toolbox.
+2. Replace the iris-bom folder on the computer you are running on with it, keeping every file in it.
+3. Run: python3 -m pip install --user openpyxl
+4. In the iris-bom folder, run the preflight: python3 scripts/iris_bom.py preflight
+5. Overwrite my saved iris-bom skill with the new SKILL.md.
+6. Follow the README in that folder for any detail these steps do not cover.
+7. Tell me what changed since my previous copy, and include the preflight output.
+```
+
+## Manual install
+
+If you do not use Grok Bot, install from a terminal. Clone the repository and
+run the dependency install and the preflight from the skill folder:
+
+```bash
+git clone --depth 1 https://github.com/cmdlabtech/Toolbox.git
+cd Toolbox/iris-bom-skill
+python3 -m pip install --user openpyxl
+python3 scripts/iris_bom.py preflight
+```
+
+Without git, download
+https://github.com/cmdlabtech/Toolbox/archive/refs/heads/main.tar.gz and
+extract it. The skill folder is `Toolbox-main/iris-bom-skill`.
+
+To use the skill with another agent that reads `SKILL.md` folders, such as
+Claude Code, Codex, or Cursor, copy the `iris-bom-skill` folder into that
+agent's skills directory and rename the copy `iris-bom`. Examples are
+`~/.claude/skills/iris-bom` and `.cursor/skills/iris-bom`. You can also keep
+the folder anywhere and run the scripts by path.
+
+To update a manual install, download the folder from `main` again and repeat
+the dependency install and the preflight.
+
 ## What it is
 
 A self-contained skill folder that any agent which reads `SKILL.md` folders
 can use (Claude Code, Codex, Cursor, Grok Bot, and others), and that a person
-can run directly from a terminal. Python 3.9+ standard library plus
-`openpyxl`. No network access.
+can run directly from a terminal. It needs Python 3.9+ standard library plus
+`openpyxl`. It uses no network access.
 
 It contains **no Intangi catalog data**: no part or product ids, property
 ids, option codes, flags, prices, or catalog excerpts. All of that is read at
@@ -26,18 +105,11 @@ run time from your own Iris cache. The part index is kept privately under
 `~/.iris-bom/`; prices are read from the price list you name and go only into
 the files you ask for. If Iris is not installed, it refuses to run.
 
-## Install
-
-Copy this folder into your agent's skills directory (for example
-`~/.claude/skills/iris-bom`, `.cursor/skills/iris-bom`, or wherever your agent
-loads skills from), or keep it anywhere and run it by path.
-
-```bash
-python3 -m pip install --user openpyxl
-python3 scripts/iris_bom.py preflight
-```
-
 ## Use
+
+Run these commands from the skill folder. With a Grok Bot install, you can
+also ask Grok Bot in plain language, for example "Build an Iris BOM from
+this part list."
 
 ```bash
 python3 scripts/iris_bom.py lookup EX-SKU-1 AP-SKU-2        # check parts resolve
@@ -105,6 +177,8 @@ account ids set to 0.
 
 ## Tests
 
+Run these commands from the skill folder:
+
 ```bash
 python3 -m unittest discover -s tests -v
 ```
@@ -116,6 +190,8 @@ to also check specific SKUs resolve.
 
 ## Disclaimers
 
+- Unofficial tool. Not affiliated with, endorsed by, or supported by Intangi
+  or HPE.
 - Budgetary only. Prices are blank unless you supply them or name a price
   list, and then they are list prices, not a quote.
 - Price lists are subject to the terms of your Intangi Iris license and of
