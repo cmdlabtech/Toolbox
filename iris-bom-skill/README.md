@@ -46,6 +46,7 @@ Iris must be installed on the computer you are running on. If it is not, tell me
 5. Save the folder's SKILL.md as a skill named iris-bom, and remember the folder path so the skill's scripts can be run from it.
 6. Follow the README in that folder for any detail these steps do not cover.
 7. Tell me the result: where the folder is, whether openpyxl installed, whether the skill was saved, and the preflight output. If the preflight fails, tell me why.
+8. Ask me whether I want a routine that periodically updates this skill with changes made to the repo. Do not create the routine unless I say yes. If I say yes, create a routine that checks https://github.com/cmdlabtech/Toolbox/tree/main/iris-bom-skill for changes and, when the folder has changed, replaces the installed iris-bom folder and the saved iris-bom skill with the latest copy from main, reruns the openpyxl install and the preflight, and tells me what changed.
 ```
 
 ### Update prompt
