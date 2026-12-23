@@ -16,16 +16,15 @@ Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
 ## Install with Grok Bot
 
 To install this skill, copy one prompt into Grok Bot. Grok Bot downloads the
-folder onto your computer, installs the Python dependency, runs the
-preflight check, and saves the skill. You do not need to run any commands
-yourself.
+folder onto the computer it is running on, installs the Python dependency,
+runs the preflight check, and saves the skill. You do not need to run any
+commands yourself.
 
 ### Before you start
 
-You need two things on the computer where you use Iris:
-
-- Intangi Iris installed and opened once, so that it has downloaded its catalogs.
-- Python 3.9 or newer.
+Intangi Iris must be installed on the computer Grok Bot is running on, and
+it must have been opened once so that it has downloaded its catalogs. That
+computer also needs Python 3.9 or newer.
 
 If Iris is missing or has not downloaded its catalogs, the preflight check
 fails. Grok Bot then tells you, and you can install or open Iris and ask it
@@ -38,7 +37,9 @@ Copy this prompt and paste it into Grok Bot:
 ```text
 Set up the iris-bom skill from https://github.com/cmdlabtech/Toolbox/tree/main/iris-bom-skill.
 
-1. Download the iris-bom-skill folder from the main branch of https://github.com/cmdlabtech/Toolbox and save it on my computer as a folder named iris-bom, keeping every file in it. If a copy is already there, tell me and ask before replacing it.
+Iris must be installed on the computer you are running on. If it is not, tell me and stop.
+
+1. Download the iris-bom-skill folder from the main branch of https://github.com/cmdlabtech/Toolbox and save it on the computer you are running on as a folder named iris-bom, keeping every file in it. If a copy is already there, tell me and ask before replacing it.
 2. Check that Python 3.9 or newer is installed. If it is not, tell me and stop.
 3. Install the dependency: python3 -m pip install --user openpyxl
 4. In the iris-bom folder, run the preflight: python3 scripts/iris_bom.py preflight
@@ -55,8 +56,10 @@ this prompt and paste it into Grok Bot:
 ```text
 Update my iris-bom skill from https://github.com/cmdlabtech/Toolbox/tree/main/iris-bom-skill.
 
+Iris must be installed on the computer you are running on. If it is not, tell me and stop.
+
 1. Download the latest iris-bom-skill folder from the main branch of https://github.com/cmdlabtech/Toolbox.
-2. Replace the iris-bom folder on my computer with it, keeping every file in it.
+2. Replace the iris-bom folder on the computer you are running on with it, keeping every file in it.
 3. Run: python3 -m pip install --user openpyxl
 4. In the iris-bom folder, run the preflight: python3 scripts/iris_bom.py preflight
 5. Overwrite my saved iris-bom skill with the new SKILL.md.
