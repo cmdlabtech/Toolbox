@@ -1,4 +1,4 @@
-# Security
+# Security Policy
 
 <p align="left">
   <a href="README.md"><img src="https://img.shields.io/badge/Toolbox-cmdlabtech-181717?style=flat-square&logo=github" alt="Toolbox"/></a>
@@ -10,47 +10,40 @@
   <a href="README.md"><img src="branding/cmdlab-wordmark.png" alt="CMDLAB" width="280"/></a>
 </p>
 
-
 > Security policy for **[Toolbox](README.md)** by **CMDLAB** / [cmdlabtech](https://github.com/cmdlabtech).
 
 This document describes what is (and is not) in the public Toolbox repository, and how each tool handles credentials.
 
-## What’s in the public repo
+## What is in this repository
 
-The GitHub repository contains **source code, docs, and synthetic sample data only**.
+- **Source code, templates, and synthetic sample data only.**
+- No API keys, OAuth client secrets, passwords, private keys, or live customer/tenant inventories are stored in git.
+- Runtime config files (`config.ini`, `.env`, `.netwatch.conf`, `backup_config.json`, `encryption_key.key`, `.central_token*.json`, `secrets.yaml`, etc.) are listed in [`.gitignore`](.gitignore).
 
-It does **not** intentionally include:
+> **Note:** A normal `git clone` or GitHub **Download ZIP** only includes tracked files. Runtime secrets created on your machine stay local and are ignored by git.
 
-- API keys, client secrets, access tokens, or passwords
-- Live `config.ini` / `.env` files
-- Packet captures (`.pcap` / `.pcapng`)
-- Switch backup inventories, encrypted app configs, or Fernet key files
-- `node_modules/`, virtualenvs, or built binaries (`.exe` / `.dmg`)
+## How each tool handles credentials
 
-A normal `git clone` or GitHub **Download ZIP** only includes tracked files. Runtime secrets are created **on the user’s machine** (or entered in the browser) after download.
-
-## How credentials are handled per tool
-
-| Tool | Where secrets live | What leaves the machine |
-|------|--------------------|-------------------------|
-| **NetWatch** | `~/.netwatch.conf` (local only, gitignored pattern) | Anthropic/xAI API calls if the user enables AI analysis; traffic capture stays local |
-| **AOS-CX Config Backup** | Encrypted `backup_config.json` + `encryption_key.key` next to the app (gitignored) | HTTPS to the user’s switches; optional GitHub/Wasabi upload if the user configures it |
-| **GreenLake AP Licensing (local Flask)** | Browser localStorage for UI instances; optional `config.ini` for CLI (gitignored) | API calls to HPE GreenLake / Aruba Central from localhost |
-| **GreenLake AP Licensing (hosted Worker)** | Browser localStorage only; Worker does not persist credentials | Browser → Worker (HTTPS) → HPE/Aruba; credentials used per request then discarded |
+| Tool | Where credentials live | Network scope |
+|------|------------------------|---------------|
+| **NetWatch** | Local `~/.netwatch.conf` (chmod 600) for optional AI API keys | Localhost web UI (`127.0.0.1`); outbound only to user-configured ping targets and optional Anthropic / xAI APIs |
+| **AOS-CX Config Backup** | Encrypted locally on the user’s Windows host (`encryption_key.key`, `backup_config.json`) | User’s AOS-CX switches + optional user GitHub / Wasabi S3 |
+| **GreenLake AP Licensing (local Flask)** | Browser `localStorage` for UI instances; optional `config.ini` for CLI (gitignored) | API calls to HPE GreenLake / Aruba Central from localhost |
+| **GreenLake AP Licensing (hosted Worker)** | Browser `localStorage` only; Worker does not persist credentials | Browser → Worker (HTTPS) → HPE/Aruba; credentials used per request then discarded |
+| **Central Topology** | Browser `sessionStorage` by default (optional `localStorage` if "Remember on this device" is checked); never in URLs or server storage | Browser → HPE GreenLake token endpoint; read-only GET relay via stateless Cloudflare Worker (`Cache-Control: no-store`); see [`central-topology/TOKEN-RISK.md`](central-topology/TOKEN-RISK.md) |
 | **ClearPass Endpoint Console** | In-memory only for the browser tab (reload clears) | Direct browser calls to the user’s CPPM API (or their CORS proxy) |
-| **ClearPass CertKit notes** | Docs + public ISRG Root X1 PEM only | N/A |
+| **Iris BOM skill (`iris-bom-skill`)** | No credentials used; reads local Intangi Iris catalog files (and optional local price list) only; never reads `user.mod`, `deploy.mod`, or `systems/` | Fully local (no outbound network calls) |
+| **Home Assistant Ask Grok Bot (`ha-ask-grok-bot`)** | Placeholder templates only; user stores their own webhook URL and `Bearer` key in local Home Assistant `secrets.yaml` / `configuration.yaml` | Home Assistant → user’s Grok Bot webhook routine (HTTPS) |
 
-## Hosted GreenLake app
+## Hosted Cloudflare Workers
 
-Public URL: https://ap-license-report.admin2655.workers.dev/
+- **GreenLake AP Licensing:** `https://ap-license-report.admin2655.workers.dev/`
+- **Central Topology (preview):** `https://central-topology-preview.pages.dev/` (API: `https://central-topology-preview.admin2655.workers.dev/api/health`)
 
-- You enter **your** GreenLake / Central credentials.
-- They are **not** stored on the server (no KV/D1/files for secrets).
-- Anyone who finds the URL can use the Worker as a relay with **their own** credentials. Rate limiting / Cloudflare Access are recommended operational controls (see `greenlake-ap-licensing/worker/README.md`).
-
-## Public certificate included
-
-`clearpass-certkit/Root X1 Cert.pem` is the **public** ISRG Root X1 trust anchor (Let’s Encrypt / ISRG). It is not a private key.
+Both Workers are stateless relays:
+- You supply **your own** GreenLake / Central credentials in the browser.
+- Credentials are **not** stored on the server (no KV, D1, R2, Durable Objects, or server-side credential logs).
+- Anyone who finds a public Worker URL can use it as a relay with **their own** credentials. Rate limiting or Cloudflare Access is recommended when deploying for a team (see `greenlake-ap-licensing/worker/README.md` and `central-topology/TOKEN-RISK.md`).
 
 ## Reporting a vulnerability or secret leak
 
@@ -58,23 +51,15 @@ If you believe a secret was committed or a vulnerability exists:
 
 1. **Do not** open a public issue with the secret value.
 2. Contact the maintainer via GitHub: [@cmdlabtech](https://github.com/cmdlabtech).
-3. If a credential was exposed, **rotate it immediately** in GreenLake, Central, ClearPass, Anthropic, xAI, GitHub, or Wasabi as applicable.
+3. If a credential was exposed, **rotate it immediately** in GreenLake, Central, ClearPass, Home Assistant / Grok Bot, Anthropic, xAI, GitHub, or Wasabi as applicable.
 
 ## Maintainer checklist (before commit / release)
 
-- [ ] No `config.ini`, `.env`, `.netwatch.conf`, `encryption_key.key`, or `backup_config.json`
+- [ ] No `config.ini`, `.env`, `.netwatch.conf`, `encryption_key.key`, `backup_config.json`, or `secrets.yaml`
 - [ ] No real serial numbers, customer names, or live MAC inventories in samples
 - [ ] No `node_modules/`, `.venv/`, `dist/`, or binaries
 - [ ] Sample data uses placeholders (`example.com`, `DEMO…` serials)
 - [ ] GitHub Actions only use `GITHUB_TOKEN` / documented public downloads (no personal PATs in workflows)
-
----
-
-## Support
-
-Toolbox is free and open source. Optional donations help cover hosting and continued security work:
-
-[![Donate with PayPal](https://img.shields.io/badge/Donate_with-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://cmdlab.tech/donate)
 
 ---
 
