@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="../README.md"><img src="../branding/cmdlab-wordmark.png" alt="CMDLAB" width="280"/></a>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../branding/cmdlab-logo-horizontal-notagline-fullcolor-for-dark-backgrounds.svg"><img src="../branding/cmdlab-logo-horizontal-notagline-fullcolor.svg" alt="CMDLAB" width="260"></picture></a>
 </p>
 
 

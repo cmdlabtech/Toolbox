@@ -53,8 +53,10 @@
   header.page .titles { min-width: 0; }
   header.page .cmdlab-wordmark {
     height: 18px; width: auto; display: block; margin-bottom: 6px;
-    border-radius: 2px;
   }
+  header.page .cmdlab-wordmark-dark,
+  :root[data-theme="dark"] header.page .cmdlab-wordmark-light { display: none; }
+  :root[data-theme="dark"] header.page .cmdlab-wordmark-dark { display: block; }
   header.page .brand-link { display: inline-flex; text-decoration: none; }
 
   header.page h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em;
@@ -404,7 +406,8 @@
               aria-label="Toggle instances sidebar">☰</button>
       <div class="titles">
         <a class="brand-link" href="https://github.com/cmdlabtech/Toolbox" title="CMDLAB Toolbox" target="_blank" rel="noopener">
-          <img class="cmdlab-wordmark" src="/branding/cmdlab-wordmark.png" alt="CMDLAB" width="120" height="27">
+          <img class="cmdlab-wordmark cmdlab-wordmark-light" src="/branding/cmdlab-wordmark-fullcolor.svg" alt="CMDLAB">
+          <img class="cmdlab-wordmark cmdlab-wordmark-dark" src="/branding/cmdlab-wordmark-fullcolor-for-dark-backgrounds.svg" alt="CMDLAB">
         </a>
         <h1 id="page-title">GreenLake × Central Bridge</h1>
         <div class="sub">Licensing report and inventory tools for the selected

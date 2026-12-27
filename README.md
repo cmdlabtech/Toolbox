@@ -1,7 +1,7 @@
 # Toolbox
 
 <p align="center">
-  <img src="branding/cmdlab-wordmark.png" alt="CMDLAB" width="360" />
+  <picture><source media="(prefers-color-scheme: dark)" srcset="branding/cmdlab-logo-horizontal-notagline-fullcolor-for-dark-backgrounds.svg"><img src="branding/cmdlab-logo-horizontal-notagline-fullcolor.svg" alt="CMDLAB" width="320"></picture>
 </p>
 
 <p align="center">
@@ -124,7 +124,7 @@ Distributed under the [MIT License](LICENSE). Copyright © 2026 **CMDLAB LLC**.
 
 <p align="center">
   <sub>
-    <img src="branding/cmdlab-wordmark.png" alt="CMDLAB" height="18"/><br/><br/>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="branding/cmdlab-wordmark-fullcolor-for-dark-backgrounds.svg"><img src="branding/cmdlab-wordmark-fullcolor.svg" alt="CMDLAB" width="110"></picture><br/><br/>
     <a href="https://github.com/cmdlabtech/Toolbox">Toolbox</a>
     · <a href="SECURITY.md">Security</a>
     · <a href="branding/">Branding</a>

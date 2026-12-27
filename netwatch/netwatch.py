@@ -1062,7 +1062,7 @@ _HTML = r"""<!DOCTYPE html>
   <header class="flex flex-wrap justify-between items-center gap-3 mb-5">
     <div class="flex flex-col gap-2 min-w-0">
       <a href="https://github.com/cmdlabtech/Toolbox" class="inline-flex w-fit opacity-90 hover:opacity-100" title="CMDLAB Toolbox">
-        <img style="height:22px;width:auto;display:block" src="/branding/cmdlab-wordmark.png" alt="CMDLAB" width="140" height="32">
+        <img style="height:20px;width:auto;display:block" src="/branding/cmdlab-wordmark-fullcolor-for-dark-backgrounds.svg" alt="CMDLAB">
       </a>
       <h1 class="text-2xl font-bold flex items-center gap-3">
         <span id="statusDot" class="text-slate-600 text-3xl leading-none">●</span>
@@ -1759,7 +1759,7 @@ setInterval(() => fetch('/api/heartbeat', {method:'POST'}), 5000);
 
 <footer class="max-w-7xl mx-auto px-4 lg:px-6 pb-6 mt-8 pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
   <a href="https://github.com/cmdlabtech/Toolbox" class="inline-flex items-center gap-2 hover:text-slate-300" title="CMDLAB">
-    <img style="height:16px;width:auto;opacity:0.85" src="/branding/cmdlab-wordmark.png" alt="CMDLAB">
+    <img style="height:16px;width:auto;opacity:0.85" src="/branding/cmdlab-wordmark-fullcolor-for-dark-backgrounds.svg" alt="CMDLAB">
     <span>Toolbox</span>
   </a>
   <span>MIT · local-first network tools</span>
