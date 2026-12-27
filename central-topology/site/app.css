@@ -2,7 +2,14 @@
 html, body { height: 100%; }
 body { margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--fg); font-size: 14px; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--header-border); background: var(--header-bg); }
-header .brand { font-weight: 800; letter-spacing: .08em; font-size: 13px; color: var(--muted); }
+/* v1.1 wordmark (exact kit SVGs, no recolor). 20px tall, width from the file's own
+   aspect (~129px, above the 100px wordmark minimum). Clear space ~18px each side
+   (= one cap height X at this size): 20px header padding on the left, 6px margin
+   + 12px header gap on the right. */
+header .brand { display: flex; align-items: center; margin-right: 6px; flex: none; }
+header .brand .wm { height: 20px; width: auto; display: block; }
+header .brand .wm-dark, :root[data-theme="dark"] header .brand .wm-light { display: none; }
+:root[data-theme="dark"] header .brand .wm-dark { display: block; }
 header h1 { font-family: var(--font-heading); font-weight: 500; font-size: 17px; margin: 0; }
 header label.check {
   display: inline-flex;
