@@ -10,7 +10,6 @@
   <a href="README.md"><img src="branding/cmdlab-wordmark.png" alt="CMDLAB" width="280"/></a>
 </p>
 
-
 > Security policy for **[Toolbox](README.md)** by **CMDLAB** / [cmdlabtech](https://github.com/cmdlabtech).
 
 This document describes what is (and is not) in the public Toolbox repository, and how each tool handles credentials.
@@ -38,7 +37,6 @@ A normal `git clone` or GitHub **Download ZIP** only includes tracked files. Run
 | **GreenLake AP Licensing (local Flask)** | Browser localStorage for UI instances; optional `config.ini` for CLI (gitignored) | API calls to HPE GreenLake / Aruba Central from localhost |
 | **GreenLake AP Licensing (hosted Worker)** | Browser localStorage only; Worker does not persist credentials | Browser → Worker (HTTPS) → HPE/Aruba; credentials used per request then discarded |
 | **ClearPass Endpoint Console** | In-memory only for the browser tab (reload clears) | Direct browser calls to the user’s CPPM API (or their CORS proxy) |
-| **ClearPass CertKit notes** | Docs + public ISRG Root X1 PEM only | N/A |
 
 ## Hosted GreenLake app
 
@@ -47,10 +45,6 @@ Public URL: https://ap-license-report.admin2655.workers.dev/
 - You enter **your** GreenLake / Central credentials.
 - They are **not** stored on the server (no KV/D1/files for secrets).
 - Anyone who finds the URL can use the Worker as a relay with **their own** credentials. Rate limiting / Cloudflare Access are recommended operational controls (see `greenlake-ap-licensing/worker/README.md`).
-
-## Public certificate included
-
-`clearpass-certkit/Root X1 Cert.pem` is the **public** ISRG Root X1 trust anchor (Let’s Encrypt / ISRG). It is not a private key.
 
 ## Reporting a vulnerability or secret leak
 
