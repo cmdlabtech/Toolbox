@@ -113,7 +113,6 @@ MIT — see the [Toolbox LICENSE](../LICENSE).
 <p align="center">
   <sub>
     <a href="../README.md">Toolbox</a>
-    · <a href="../clearpass-certkit/">CertKit notes</a>
     · <a href="../SECURITY.md">Security</a>
     · <a href="https://cmdlab.tech/donate">Donate</a>
     · <a href="https://github.com/cmdlabtech">CMDLAB</a>
