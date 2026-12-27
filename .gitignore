@@ -47,7 +47,6 @@ dist/
 .env
 .env.*
 *.pem
-!clearpass-certkit/Root X1 Cert.pem
 
 # Tool-specific runtime / local config
 **/.netwatch.conf
