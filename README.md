@@ -26,37 +26,15 @@
 
 ## Catalog
 
-### Switch & network operations
-
-| Tool | What it does | Start here |
-|------|--------------|------------|
-| **[NetWatch](netwatch/)** | Continuous ICMP loss monitoring, automatic packet capture, and optional Claude/Grok root-cause analysis | `cd netwatch && python3 netwatch.py` · [Docs](netwatch/) · [Releases](https://github.com/cmdlabtech/Netwatch/releases) |
-| **[AOS-CX Config Backup](aos-cx-config-backup/)** | Scheduled AOS-CX switch config backups from a Windows tray app (local, GitHub, or Wasabi S3) | [Download V3.8 EXE](https://github.com/cmdlabtech/AOS-CX-Config-Backup-Tool/releases/download/V3.8/AOS-CX.Config.Backup.Tool.exe) · [Docs](aos-cx-config-backup/) |
-
-### ClearPass
-
-| Tool | What it does | Start here |
-|------|--------------|------------|
-| **[ClearPass Endpoint Console](clearpass-endpoint-console/)** | Browser-based bulk CSV and manual MAC import into Policy Manager endpoints and Guest devices | `open clearpass-endpoint-console/index.html` · [Docs](clearpass-endpoint-console/) |
-
-### Licensing & topology
-
-| Tool | What it does | Start here |
-|------|--------------|------------|
-| **[GreenLake AP Licensing](greenlake-ap-licensing/)** | Joins HPE GreenLake subscriptions with Classic or New Central AP status into one searchable HTML report | **[Launch hosted app](https://ap-license-report.admin2655.workers.dev/)** · [Docs](greenlake-ap-licensing/) |
-| **[Central Topology](central-topology/)** | Draws New Central switch topologies in 8 layouts with SVG, PNG, and JSON export; credentials stay in the browser | **[Launch preview (mock data)](https://central-topology-preview.pages.dev/)** · [Docs](central-topology/) |
-
-### Agent skills
-
-| Tool | What it does | Start here |
-|------|--------------|------------|
-| **[Iris BOM skill](iris-bom-skill/)** | Unofficial agent skill that builds Intangi Iris-style BOM exports (`.xlsx`/`.csv`) and optional `.isf` project files using your local Iris install | Copy the Grok Bot setup prompt in [iris-bom-skill/README.md](iris-bom-skill/) |
-
-### Home automation
-
-| Tool | What it does | Start here |
-|------|--------------|------------|
-| **[Home Assistant Ask Grok Bot Voice Bridge](ha-ask-grok-bot/)** | Bridges a Home Assistant Voice Preview Edition satellite to your Grok Bots over an async webhook | Merge the YAML snippets in [ha-ask-grok-bot/README.md](ha-ask-grok-bot/) |
+| Category | Tool | What it does | Start here |
+|----------|------|--------------|------------|
+| Switch & network operations | **[NetWatch](netwatch/)** | Continuous ICMP loss monitoring, automatic packet capture, and optional Claude/Grok root-cause analysis | `cd netwatch && python3 netwatch.py` · [Docs](netwatch/) · [Releases](https://github.com/cmdlabtech/Netwatch/releases) |
+| Switch & network operations | **[AOS-CX&nbsp;Config&nbsp;Backup](aos-cx-config-backup/)** | Scheduled AOS-CX switch config backups from a Windows tray app (local, GitHub, or Wasabi S3) | [Download V3.8 EXE](https://github.com/cmdlabtech/AOS-CX-Config-Backup-Tool/releases/download/V3.8/AOS-CX.Config.Backup.Tool.exe) · [Docs](aos-cx-config-backup/) |
+| ClearPass | **[ClearPass&nbsp;Endpoint&nbsp;Console](clearpass-endpoint-console/)** | Browser-based bulk CSV and manual MAC import into Policy Manager endpoints and Guest devices | `open clearpass-endpoint-console/index.html` · [Docs](clearpass-endpoint-console/) |
+| Licensing & topology | **[GreenLake&nbsp;AP&nbsp;Licensing](greenlake-ap-licensing/)** | Joins HPE GreenLake subscriptions with Classic or New Central AP status into one searchable HTML report | **[Launch hosted app](https://ap-license-report.admin2655.workers.dev/)** · [Docs](greenlake-ap-licensing/) |
+| Licensing & topology | **[Central Topology](central-topology/)** | Draws New Central switch topologies in 8 layouts with SVG, PNG, and JSON export; credentials stay in the browser | **[Launch preview (mock data)](https://central-topology-preview.pages.dev/)** · [Docs](central-topology/) |
+| Agent skills | **[Iris&nbsp;BOM&nbsp;skill](iris-bom-skill/)** | Unofficial agent skill that builds Intangi Iris-style BOM exports (`.xlsx`/`.csv`) and optional `.isf` project files using your local Iris install | Copy the Grok Bot setup prompt in [iris-bom-skill/README.md](iris-bom-skill/) |
+| Home automation | **[Home Assistant Ask Grok Bot Voice Bridge](ha-ask-grok-bot/)** | Bridges a Home Assistant Voice Preview Edition satellite to your Grok Bots over an async webhook | Merge the YAML snippets in [ha-ask-grok-bot/README.md](ha-ask-grok-bot/) |
 
 ---
 
