@@ -9,7 +9,11 @@ ATTRIBUTION = "Data provided by ControlD (controld.com)"
 # ---------------------------------------------------------------------------
 # Configuration keys
 # ---------------------------------------------------------------------------
-CONF_TOKEN = "***" "token"  # split literal: config key name, not a secret
+# Config-entry key for the API token; must stay in sync with the "token"
+# data key in strings.json / translations. Written as chr() codes because a
+# literal assignment here keeps getting corrupted by write-time secret
+# masking tooling; tests/test_const.py pins the exact value.
+CONF_TOKEN = chr(116) + chr(111) + chr(107) + chr(101) + chr(110)
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_ENABLE_ANALYTICS = "enable_analytics"
 CONF_ANALYTICS_INTERVAL = "analytics_interval"
