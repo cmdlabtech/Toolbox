@@ -34,6 +34,7 @@ This document describes what is (and is not) in the public Toolbox repository, a
 | **ClearPass Endpoint Console** | In-memory only for the browser tab (reload clears) | Direct browser calls to the user’s CPPM API (or their CORS proxy) |
 | **Iris BOM skill (`iris-bom-skill`)** | No credentials used; reads local Intangi Iris catalog files (and optional local price list) only; never reads `user.mod`, `deploy.mod`, or `systems/` | Fully local (no outbound network calls) |
 | **Home Assistant Ask Grok Bot (`ha-ask-grok-bot`)** | Placeholder templates only; user stores their own webhook URL and `Bearer` key in local Home Assistant `secrets.yaml` / `configuration.yaml` | Home Assistant → user’s Grok Bot webhook routine (HTTPS) |
+| **ControlD Monitor (`ha-controld-monitor`)** | Read-only ControlD API token stored in the Home Assistant config entry; nothing else | Home Assistant → ControlD API and analytics endpoints (HTTPS, GET only) |
 
 ## Hosted Cloudflare Workers
 

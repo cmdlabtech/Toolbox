@@ -35,6 +35,7 @@
 | Licensing & topology | **[Central Topology](central-topology/)** | Draws New Central switch topologies in 8 layouts with SVG, PNG, and JSON export; credentials stay in the browser | **[Launch preview (mock data)](https://central-topology-preview.pages.dev/)** · [Docs](central-topology/) |
 | Agent skills | **[Iris&nbsp;BOM&nbsp;skill](iris-bom-skill/)** | Unofficial agent skill that builds Intangi Iris-style BOM exports (`.xlsx`/`.csv`) and optional `.isf` project files using your local Iris install | Copy the Grok Bot setup prompt in [iris-bom-skill/README.md](iris-bom-skill/) |
 | Home automation | **[Home Assistant Ask Grok Bot Voice Bridge](ha-ask-grok-bot/)** | Bridges a Home Assistant Voice Preview Edition satellite to your Grok Bots over an async webhook | Merge the YAML snippets in [ha-ask-grok-bot/README.md](ha-ask-grok-bot/) |
+| Home automation | **[ControlD Monitor](ha-controld-monitor/)** | Monitoring and DNS analytics for ControlD: per-endpoint connectivity, agent health, and 24h query/block stats computed from the activity log | [Docs](ha-controld-monitor/) |
 
 ---
 

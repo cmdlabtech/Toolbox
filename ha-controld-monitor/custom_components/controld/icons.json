@@ -1,0 +1,41 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "endpoint_connectivity": {
+        "default": "mdi:router-network"
+      }
+    },
+    "sensor": {
+      "endpoints_online": {
+        "default": "mdi:counter"
+      },
+      "clients_configured": {
+        "default": "mdi:account-group"
+      },
+      "agents_update_available": {
+        "default": "mdi:package-up"
+      },
+      "agents_stale": {
+        "default": "mdi:clock-alert-outline"
+      },
+      "profiles": {
+        "default": "mdi:shield-multiple"
+      },
+      "dns_queries_24h": {
+        "default": "mdi:chart-line"
+      },
+      "dns_blocked_24h": {
+        "default": "mdi:shield-remove"
+      },
+      "dns_block_rate": {
+        "default": "mdi:percent"
+      },
+      "dns_queries_per_hour": {
+        "default": "mdi:chart-line"
+      },
+      "dns_blocked_per_hour": {
+        "default": "mdi:shield-remove"
+      }
+    }
+  }
+}

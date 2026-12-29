@@ -1,0 +1,89 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ControlD account",
+        "description": "Enter a ControlD API token. Create one under My Account in the ControlD dashboard; a read-only token is sufficient. This integration only monitors and never changes your account.",
+        "data": {
+          "token": "API token"
+        },
+        "data_description": {
+          "token": "The token is stored only inside Home Assistant and used for read-only API calls."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate ControlD",
+        "description": "ControlD rejected the stored API token ({name}). Enter a new token to restore monitoring.",
+        "data": {
+          "token": "API token"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Only one ControlD account can be configured.",
+      "already_configured": "This ControlD account is already configured."
+    },
+    "error": {
+      "invalid_auth": "ControlD rejected the API token. Check the token and try again.",
+      "cannot_connect": "Could not reach the ControlD API. Check your network and try again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ControlD Monitor options",
+        "data": {
+          "scan_interval": "Endpoint health scan interval",
+          "enable_analytics": "Enable DNS analytics",
+          "analytics_interval": "Hourly analytics refresh interval",
+          "totals_interval": "24h totals refresh interval"
+        },
+        "data_description": {
+          "scan_interval": "How often endpoint connectivity and agent health are polled (30s to 24h).",
+          "enable_analytics": "Fetch DNS query/block statistics from the activity-log CSV.",
+          "analytics_interval": "Refresh interval for the cheap 1-hour analytics window (10 min to 24h).",
+          "totals_interval": "Refresh interval for the 24-hour totals window (1h to 24h). The 24h CSV is large, so keep this slow."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "endpoint_connectivity": {
+        "name": "Connectivity"
+      }
+    },
+    "sensor": {
+      "endpoints_online": {
+        "name": "Endpoints online"
+      },
+      "clients_configured": {
+        "name": "Clients configured"
+      },
+      "agents_update_available": {
+        "name": "Agents with update available"
+      },
+      "agents_stale": {
+        "name": "Stale agents"
+      },
+      "profiles": {
+        "name": "Profiles"
+      },
+      "dns_queries_24h": {
+        "name": "DNS queries (24h)"
+      },
+      "dns_blocked_24h": {
+        "name": "DNS blocked (24h)"
+      },
+      "dns_block_rate": {
+        "name": "DNS block rate"
+      },
+      "dns_queries_per_hour": {
+        "name": "DNS queries per hour"
+      },
+      "dns_blocked_per_hour": {
+        "name": "DNS blocked per hour"
+      }
+    }
+  }
+}
