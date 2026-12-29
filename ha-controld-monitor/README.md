@@ -89,19 +89,28 @@ you're not re-downloading 50 MB every few minutes.
 
 ## Installation
 
+### Marketplace (recommended)
+
+Home Assistant 2026.11 and later include the **Marketplace** (the new name for
+HACS) built in. The install repository is
+**[cmdlabtech/controld-ha](https://github.com/cmdlabtech/controld-ha)** — the
+release mirror of this folder. (Custom repositories require `hacs.json` at the
+repository root, which a monorepo subfolder cannot provide, hence the mirror.)
+
+1. Go to **Settings → Marketplace**.
+2. Select **Add from link** and paste `https://github.com/cmdlabtech/controld-ha`.
+3. Select **Add** (approve the GitHub connection if prompted), install
+   **ControlD Monitor**, and restart Home Assistant.
+
+On Home Assistant 2025.x through 2026.10, use HACS instead:
+**HACS → Integrations → ⋮ → Custom repositories**, add the same link with type
+**Integration**, then install.
+
 ### Manual (from this repo)
 
 1. Copy `custom_components/controld/` from this folder into your Home
    Assistant `config/custom_components/` directory.
 2. Restart Home Assistant.
-
-### About HACS
-
-HACS custom-repository installs require `hacs.json` at the repository root, so
-this integration can't be installed straight from the Toolbox monorepo. The
-`hacs.json` manifest is included here so a standalone release repo can be
-published later (the same pattern as NetWatch). Until then, use the manual
-install above.
 
 ## Setup
 
