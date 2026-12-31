@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import __version__, catalog, clients, configure, export_cords, exports, isf, preflight, pricing, spec as specmod
+from . import verify as verifymod
 from .models import ModelStore
 
 EXIT_PREFLIGHT = 2
 EXIT_ISF_ERRORS = 3
 EXIT_USAGE = 4
 EXIT_PRICING = 5
+EXIT_VERIFY = 6
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -66,6 +68,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--template", default="", help="A project you saved in your own Iris (needed for --isf)")
     s.add_argument("--allow-partial", action="store_true", help="Write the .isf even if some lines failed")
     s.add_argument("--json", action="store_true", help="Print a JSON summary")
+
+    s = sub.add_parser("verify", help="Compare a built .isf with the Form 470 requirements in the spec")
+    s.add_argument("--spec", required=True, help="BOM spec (.json) carrying form_470")
+    s.add_argument("--isf", required=True, help="The built .isf to check")
+    s.add_argument("--json", action="store_true", help="Print a JSON report")
 
     s = sub.add_parser("decode", help="Decompress an .isf to its XML payload")
     s.add_argument("isf_path")
@@ -159,6 +166,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     if args.cmd == "build":
         return _build(args, cache, index)
+    if args.cmd == "verify":
+        return _verify(args, index)
     return EXIT_USAGE
 
 
@@ -175,6 +184,23 @@ def _unique(path: Path) -> Path:
         if not candidate.exists():
             return candidate
     raise FileExistsError(path)
+
+
+def _verify(args, index: dict[str, Any]) -> int:
+    spec = specmod.load_spec(Path(args.spec))
+    try:
+        root = isf.decode_isf(Path(args.isf).expanduser().read_bytes()).root
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read {args.isf}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    report = verifymod.verify(spec, root, index)
+    if args.json:
+        print(json.dumps({"ok": report.ok, "form_470": report.number, "checked": report.checked,
+                          "mismatches": report.mismatches, "notes": report.notes}, indent=2))
+    else:
+        for line in report.lines():
+            print(line)
+    return 0 if report.ok else EXIT_VERIFY
 
 
 def _build(args, cache: Path, index: dict[str, Any]) -> int:
@@ -257,31 +283,9 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
                 seen.add(key)
                 summary["warnings"].append(f"{item['sku']} NOT PRICED: {item['reason']}")
 
-    # Exports only: pricing above and the .isf below use the original spec.
-    export_spec = export_cords.with_included_cords(
-        spec,
-        index=index,
-        store=ModelStore(cache),
-        region=region,
-        country_numb=catalog.country_number(index, configure.region_country_name(region, args.country)),
-        warnings=summary["warnings"],
-        notes=summary["notes"],
-    )
-
-    if args.format in ("xlsx", "both"):
-        xlsx = _unique(out_dir / f"{base}-bom.xlsx")
-        exports.write_normal_xlsx(export_spec, xlsx, catalog=details, currency=currency)
-        summary["files"].append(str(xlsx))
-    if args.format in ("csv", "both"):
-        bom_csv = _unique(out_dir / f"{base}-bom.csv")
-        exports.write_normal_csv(export_spec, bom_csv, catalog=details)
-        summary["files"].append(str(bom_csv))
-    if vendor == "juniper":
-        csv_path = _unique(out_dir / f"{base}-juniper-bom.csv")
-        exports.write_juniper_csv(export_spec, csv_path)
-        summary["files"].append(str(csv_path))
-
     code = 0
+    built_isf: Optional[bytes] = None
+    gated = "form_470" in spec
     if args.isf:
         if not args.template:
             summary["errors"].append(
@@ -325,8 +329,49 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
                         code = EXIT_ISF_ERRORS
                     else:
                         isf_path = _unique(out_dir / f"{base}.isf")
+                        built_isf = data
                         isf_path.write_bytes(data)
                         summary["files"].append(str(isf_path))
+
+    export_allowed = True
+    if gated:
+        root = isf.decode_isf(built_isf).root if built_isf is not None else None
+        report = verifymod.verify(spec, root, index)
+        summary["verify"] = {"ok": report.ok, "form_470": report.number, "mismatches": report.mismatches}
+        summary["notes"] += [l for l in report.lines() if not l.startswith("mismatch:")]
+        if not report.ok:
+            export_allowed = False
+            if root is None and not args.isf:
+                summary["errors"].append(
+                    "export refused: the spec carries Form 470 requirements, and verify needs the built .isf; "
+                    "build with --isf --template first"
+                )
+            summary["errors"] += [f"verify mismatch: {m}" for m in report.mismatches]
+            summary["errors"].append("export refused until verify is clean")
+            code = code or EXIT_VERIFY
+    if export_allowed:
+        export_spec = export_cords.with_included_cords(
+            spec,
+            index=index,
+            store=ModelStore(cache),
+            region=region,
+            country_numb=catalog.country_number(index, configure.region_country_name(region, args.country)),
+            warnings=summary["warnings"],
+            notes=summary["notes"],
+        )
+
+        if args.format in ("xlsx", "both"):
+            xlsx = _unique(out_dir / f"{base}-bom.xlsx")
+            exports.write_normal_xlsx(export_spec, xlsx, catalog=details, currency=currency)
+            summary["files"].append(str(xlsx))
+        if args.format in ("csv", "both"):
+            bom_csv = _unique(out_dir / f"{base}-bom.csv")
+            exports.write_normal_csv(export_spec, bom_csv, catalog=details)
+            summary["files"].append(str(bom_csv))
+        if vendor == "juniper":
+            csv_path = _unique(out_dir / f"{base}-juniper-bom.csv")
+            exports.write_juniper_csv(export_spec, csv_path)
+            summary["files"].append(str(csv_path))
 
     if args.json:
         print(json.dumps(summary, indent=2))
