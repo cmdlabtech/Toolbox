@@ -238,6 +238,11 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
         )
         if report.kept_supplied:
             summary["notes"].append(f"{report.kept_supplied} line(s) kept the unit_price from your spec")
+        for row in report.skipped_rows:
+            summary["warnings"].append(
+                f"{row} skipped: {report.price_list} has a unit-of-measure mismatch on this part, "
+                "which is not on this BOM"
+            )
         seen = set()
         for item in report.unpriced:
             key = (item["sku"], item["status"])

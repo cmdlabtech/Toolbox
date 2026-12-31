@@ -33,6 +33,7 @@ ZERO = "zero"                    # the list carries 0 for this part
 CONDITIONAL = "conditional"      # price depends on a core part or configuration
 NOT_IN_LIST = "not_in_list"      # part exists in Iris but has no entry in this list
 NOT_IN_CATALOG = "not_in_catalog"  # SKU is not in the local part catalog
+UNIT_MISMATCH = "unit_mismatch"  # the part's own row states a different unit of measure
 
 _INDEX_ENTRY = re.compile(r"plist(\d+)\.mod\x00+([^\x00]+)\x00+(\d{14})\x00")
 _DETAIL = re.compile(r"<DETAIL>(.*?)</DETAIL>", re.S)
@@ -70,10 +71,13 @@ class PriceBook:
     info: PriceList
     currency: str
     entries: dict[str, tuple[Decimal, bool]] = field(default_factory=dict)  # partid -> (price, conditional)
+    unit_mismatch: set[str] = field(default_factory=set)  # partids whose row states a different unit
 
     def quote(self, partid: str) -> Quote:
         hit = self.entries.get(partid)
         label = self.info.label
+        if partid in self.unit_mismatch:
+            return Quote(UNIT_MISMATCH, reason=f"{label} has a unit-of-measure mismatch for this part")
         if hit is None:
             return Quote(NOT_IN_LIST, reason=f"no entry in {label}")
         amount, conditional = hit
@@ -150,7 +154,11 @@ def _currency(code: str = "", label: str = "") -> str:
 
 
 def load(pl: PriceList) -> PriceBook:
-    """Load one downloaded list. A damaged or inconsistent file is refused entirely."""
+    """Load one downloaded list. A damaged file, or one with a currency mismatch, is refused entirely.
+
+    A row whose unit of measure differs from the list's is not a reason to
+    refuse the list: that part gets no price, and the caller warns about it.
+    """
     assert pl.path is not None
     try:
         header, body = modfile.read_price_mod(pl.path)
@@ -186,14 +194,7 @@ def load(pl: PriceList) -> PriceBook:
             raise PriceListError(
                 f"{pl.label} has a currency mismatch on a part and was not used."
             )
-        if detail_unit and list_uofm and detail_unit.group(1) != list_uofm:
-            raise PriceListError(
-                f"{pl.label} has a unit-of-measure mismatch on a part and was not used."
-            )
-        if detail_unit and not list_uofm:
-            raise PriceListError(
-                f"{pl.label} has a unit-of-measure mismatch on a part and was not used."
-            )
+        unit_mismatch = bool(detail_unit) and detail_unit.group(1) != list_uofm
         try:
             price = Decimal(raw).quantize(Decimal("0.01"))
         except ArithmeticError:
@@ -203,6 +204,13 @@ def load(pl: PriceList) -> PriceBook:
             f.get("COREPARTID") or f.get("HOSTPROD") or "<RULES>" in block
             or cond not in ("", "$TRUE$")
         )
+        if unit_mismatch:
+            # Never price a part from a row in another unit, or from another row for it.
+            book.unit_mismatch.add(partid)
+            book.entries.pop(partid, None)
+            continue
+        if partid in book.unit_mismatch:
+            continue
         book.entries[partid] = (price, conditional)
     return book
 
@@ -216,6 +224,7 @@ class PricingReport:
     priced: int = 0
     kept_supplied: int = 0
     unpriced: list[dict[str, str]] = field(default_factory=list)
+    skipped_rows: list[str] = field(default_factory=list)  # part numbers of unit-mismatch rows not on the BOM
     list_total: Decimal = Decimal("0")
 
     def as_dict(self) -> dict[str, Any]:
@@ -239,6 +248,13 @@ def apply(lines: Iterable[dict[str, Any]], index: dict[str, Any], book: PriceBoo
     price_note that the exports print next to them.
     """
     report = PricingReport(book.info.label, book.currency, book.info.updated)
+    lines = list(lines)
+    # partids of every SKU on the BOM, included lines and supplied prices too
+    requested: set[str] = set()
+    for line in lines:
+        part = catalog.part(index, str(line.get("iris_sku") or line.get("sku") or ""))
+        if part:
+            requested.add(part["partid"])
     for line in lines:
         if line.get("included") or str(line.get("unit_price", "")).lower() == "incl.":
             continue
@@ -261,4 +277,8 @@ def apply(lines: Iterable[dict[str, Any]], index: dict[str, Any], book: PriceBoo
             line["price_list"] = ""
             line["price_note"] = f"NOT PRICED: {quote.reason}"
             report.unpriced.append({"sku": sku, "status": quote.status, "reason": quote.reason})
+    sku_of = {p["partid"]: p["sku"] for p in index.get("parts", {}).values()}
+    report.skipped_rows = sorted(
+        sku_of.get(pid, f"part id {pid}") for pid in book.unit_mismatch - requested
+    )
     return report
