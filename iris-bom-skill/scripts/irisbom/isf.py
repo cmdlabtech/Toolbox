@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from . import catalog, configure, modfile, placement, xmlfmt
+from . import catalog, configure, licenses, modfile, placement, xmlfmt
 from .models import ModelStore, learned_from_template
 from .xmlfmt import Node
 
@@ -184,6 +184,7 @@ def build_isf(
     notes: list[str] = []
     errors: list[str] = []
     unresolved: list[dict[str, str]] = []
+    license_errors: list[str] = []
     if warnings is None:
         warnings = []
     root = copy.deepcopy(template.iris.root)
@@ -231,6 +232,7 @@ def build_isf(
             site.get("lines") or [], template, index, store, region, country_numb,
             qty_prop, now, allow_partial, prefix=f"{name}: ", warnings=warnings,
             unresolved=unresolved,
+            license_errors=license_errors,
         )
         notes += n_notes
         errors += n_errors
@@ -248,6 +250,9 @@ def build_isf(
         site_nodes.append(node)
     root.find("SITES").children = site_nodes
 
+    errors += license_errors
+    if placement_errors is not None:
+        placement_errors += license_errors
     if unresolved:
         message = placement.unresolved_message(index, unresolved, region)
         errors.append(message)
@@ -264,7 +269,9 @@ def build_isf(
 
 
 def _site_contents(lines, template, index, store, region, country_numb, qty_prop, now, allow_partial, prefix,
-                   warnings=None, unresolved=None):
+                   warnings=None, unresolved=None, license_errors=None):
+    if license_errors is None:
+        license_errors = []
     if warnings is None:
         warnings = []
     if unresolved is None:
@@ -287,6 +294,9 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
             roots.append(rec)
             by_sku[sku] = rec
 
+    roots = licenses.group_standalone_licenses(
+        roots, index, store, region, prefix, notes, license_errors
+    )
     equipments: list[Node] = []
     misc: list[Node] = []
     for rec in roots:
