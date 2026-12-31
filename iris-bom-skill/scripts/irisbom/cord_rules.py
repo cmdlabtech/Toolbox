@@ -28,7 +28,7 @@ CORD_WORD = re.compile(r"cord|cable", re.I)
 CORD_TYPE = re.compile(r"\bC(?:1[3-9]|2[01])\b", re.I)
 # A US plug/region: "US", "US/Canada", "US 110V". Not "JP/US", "Japan/US",
 # "North America", or "NA".
-US_REGION = re.compile(r"(?<![A-Za-z/])US(?:/Canada)?(?![A-Za-z/])", re.I)
+US_REGION = re.compile(r"(?<![A-Za-z/])(?:US|U\.S\.)(?:/Canada)?(?![A-Za-z/])", re.I)
 
 # ($PROP132$=$LOOK(266338305|<RS>SYSTEM.CNTRY<RS>|2)UP$)
 _LOOK = re.compile(r"\(\$PROP(\d+)\$=\$LOOK\((\d+)[^\d)]*?SYSTEM\.CNTRY[^\d)]*?(\d+)\)UP\$\)")

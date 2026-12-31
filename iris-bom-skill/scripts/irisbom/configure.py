@@ -28,9 +28,10 @@ from .models import Model, PropDef
 DOMAIN_LABEL = re.compile(r"regulatory\s+domain", re.I)
 SELECT_LABEL = catalog.SELECT_LABEL
 CORD_SEL = re.compile(r"^\s*power cord selection\s*$", re.I)
-CORD_QTY = re.compile(r"^\s*power cord quantity\s*$", re.I)
+CORD_QTY = re.compile(r"^\s*power cord (?:quantity|qty)\s*$", re.I)
 CORD_INC = re.compile(r"^\s*make power cords included\s*$", re.I)
 PSU_TEXT = re.compile(r"power supply|\bPSU\b", re.I)
+PSU_COVER = re.compile(r"\bblank\b|\bfiller\b", re.I)
 
 # ISO 3166 alpha-2 -> English country name as written in Iris localization
 # tables. Public reference data, used to look up the country number in the
@@ -152,22 +153,19 @@ def equipment_properties(
     selectors = model.find(CORD_SEL)
     cords_set = []
     if selectors:
-        psu_children = sum(
-            int(c.get("qty") or 0) > 0 and _is_psu(c, index) for c in children
-        )
-        slots = sorted({p.instance for p in selectors})
-        for n, instance in enumerate(slots):
+        quantities = cord_quantities(model, line, children, index)
+        for instance, count in quantities.items():
             sel = next(p for p in selectors if p.instance == instance)
             value, code, err = choose_cord(sel, sku, line, index, region, country_numb, model)
             if err:
                 out.errors.append(f"{sku}: {err}")
                 continue
-            included = n == 0 or psu_children >= n
+            included = count > 0
             out.props.append(prop_out(sel, value, code))
             cords_set.append(f"slot {instance}: {value}" if instance else value)
             qty = next((p for p in model.find(CORD_QTY) if p.instance == instance), None)
             if qty is not None:
-                out.props.append(prop_out(qty, "1" if included else "0", ""))
+                out.props.append(prop_out(qty, str(count), ""))
             inc = next((p for p in model.find(CORD_INC) if p.instance == instance), None)
             if inc is not None:
                 want = "TRUE" if included else "FALSE"
@@ -194,9 +192,29 @@ def _match_option(p: PropDef, targets: list[str], sku: str):
 
 
 def _is_psu(child: dict[str, Any], index: dict[str, Any]) -> bool:
-    rec = catalog.part(index, child.get("sku") or "") or {}
+    rec = catalog.part(index, child.get("iris_sku") or child.get("sku") or "") or {}
     text = " ".join(str(x or "") for x in (child.get("description"), rec.get("description")))
-    return bool(PSU_TEXT.search(text))
+    return bool(PSU_TEXT.search(text)) and not PSU_COVER.search(text)
+
+
+def cord_quantities(
+    model: Model, line: dict[str, Any], children: list[dict[str, Any]], index: dict[str, Any]
+) -> dict[int, int]:
+    """Number of power cords per device for each cord slot."""
+    slots = sorted({p.instance for p in model.find(CORD_SEL)})
+    parent_qty = int(line.get("qty") or 1)
+    psus = 0
+    for child in children:
+        total = int(child.get("qty") or 0)
+        if total > 0 and _is_psu(child, index):
+            # The .isf writer reports child quantities that do not divide evenly.
+            psus += total // parent_qty if parent_qty > 0 else 0
+    if len(slots) == 1:
+        # One selector shared by every power supply: its quantity holds them all.
+        return {slots[0]: psus if psus > 0 else 1}
+    # Separate slots: the first cord belongs to the device, and each listed
+    # power supply enables a further slot.
+    return {instance: (1 if n == 0 or psus >= n else 0) for n, instance in enumerate(slots)}
 
 
 def choose_cord(
