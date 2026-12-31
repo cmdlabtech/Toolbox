@@ -260,9 +260,7 @@ def apply(lines: Iterable[dict[str, Any]], index: dict[str, Any], book: PriceBoo
             continue
         report.total_lines += 1
         sku = str(line.get("sku") or "")
-        if line.get("unit_price") not in (None, ""):
-            report.kept_supplied += 1
-            continue
+        # Exports need catalog prices, so a unit_price in the spec is not used.
         part = catalog.part(index, str(line.get("iris_sku") or sku))
         if not part:
             quote = Quote(NOT_IN_CATALOG, reason="SKU not found in your Iris part catalog")

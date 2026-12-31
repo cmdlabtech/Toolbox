@@ -44,7 +44,7 @@ JUNIPER_COLUMNS = [
     "Standalone SKU",
 ]
 
-JUNIPER_CORD_COLUMNS = ["Description", "Unit Price", "Total"]
+JUNIPER_PRICE_COLUMNS = ["Description", "Unit Price", "Total"]
 
 UNPRICED_FILL = PatternFill("solid", fgColor="FFF2CC")
 
@@ -100,24 +100,30 @@ def write_juniper_csv(spec: dict[str, Any], path: Path) -> Path:
     flat = _flatten_sites(spec.get("sites") or [{"lines": spec.get("lines") or []}])
     rows = _juniper_rows(flat)
     path.parent.mkdir(parents=True, exist_ok=True)
-    columns = list(JUNIPER_COLUMNS)
-    if any(line.get("included_power_cord") for line in flat):
-        # The ordering format has no price columns. Append these only when
-        # included power cords need to show that they cost nothing.
-        columns += JUNIPER_CORD_COLUMNS
-        included = [line for line in _numbered(flat)
-                    if not (line.get("juniper_bundle_child")
-                            or (line.get("included") and not line.get("included_power_cord")))]
-        rows = [
-            row + ([line.get("description") or "", "incl.", "0.00"]
-                   if line.get("included_power_cord") else ["", "", ""])
-            for row, line in zip(rows, included)
-        ]
+    columns = list(JUNIPER_COLUMNS) + JUNIPER_PRICE_COLUMNS
+    included = [line for line in _numbered(flat)
+                if not (line.get("juniper_bundle_child")
+                        or (line.get("included") and not line.get("included_power_cord")))]
+    rows = [row + _juniper_price(line) for row, line in zip(rows, included)]
     lines = [",".join(columns)]
     for row in rows:
         lines.append(_csv_line(row))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def _juniper_price(line: dict[str, Any]) -> list[str]:
+    desc = str(line.get("description") or "")
+    if line.get("included_power_cord"):
+        return [desc, "incl.", "0.00"]
+    unit = line.get("unit_price")
+    if line.get("included") or (isinstance(unit, str) and unit.lower() == "incl."):
+        return [desc, "incl.", "0.00"]
+    if _is_number(unit):
+        price = Decimal(str(unit).replace(",", ""))
+        total = price * Decimal(str(line.get("qty") or 0))
+        return [desc, _money(price), _money(total)]
+    return [desc, "", ""]
 
 
 def default_price_list(spec: dict[str, Any]) -> str:

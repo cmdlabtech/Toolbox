@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fixtures  # noqa: E402
-from irisbom import catalog, isf  # noqa: E402
+from irisbom import catalog, cli, isf  # noqa: E402
 from irisbom.models import ModelStore  # noqa: E402
 from test_iris_bom import Base, run_cli  # noqa: E402
 
@@ -91,7 +91,7 @@ class BundleResolutionTests(SrxBase):
 
 class BundlePlacementTests(SrxBase):
     def test_bundle_is_placed_as_firewall_device(self):
-        code, stdout, stderr, out = self.build(SRX_BUNDLE_SPEC, "--isf")
+        code, stdout, stderr, out = self.build(SRX_BUNDLE_SPEC, "--isf", "--no-exports")
         self.assertEqual(code, 0, stderr + stdout)
         self.assertNotIn("warning:", stderr)
         self.assertIn("placed as SRX1600-AC device", stdout)
@@ -113,14 +113,14 @@ class BundlePlacementTests(SrxBase):
 
     def test_unprefixed_bundle_option_in_spec_also_places_device(self):
         spec = {"project": "P", "sites": [{"name": "S", "lines": [{"sku": "SRX4300-AC", "qty": 1}]}]}
-        code, _, stderr, out = self.build(spec, "--isf")
+        code, _, stderr, out = self.build(spec, "--isf", "--no-exports")
         self.assertEqual(code, 0, stderr)
         eq = site_of(out / "P.isf").find("EQUIPMENTS").findall("EQUIPMENT")[0]
         self.assertNotIn("Pre-Configured Bundles", props_of(eq))  # bare hardware leaves the picker alone
         self.assertEqual(props_of(eq)["Select Model"][0], "SRX4300-AC")
 
         spec = {"project": "Q", "sites": [{"name": "S", "lines": [{"sku": "B-SRX4300-AC-DCTP5", "qty": 2}]}]}
-        code, _, stderr, out = self.build(spec, "--isf")
+        code, _, stderr, out = self.build(spec, "--isf", "--no-exports")
         self.assertEqual(code, 0, stderr)
         eq = site_of(out / "Q.isf").find("EQUIPMENTS").findall("EQUIPMENT")[0]
         p = props_of(eq)
@@ -131,7 +131,7 @@ class BundlePlacementTests(SrxBase):
     def test_model_option_override_on_bundle_line(self):
         spec = {"project": "P", "sites": [{"name": "S", "lines": [
             {"sku": "B-SRX1600-AC-EPRO3", "qty": 1, "model_option": "SRX1600-AC"}]}]}
-        code, _, stderr, out = self.build(spec, "--isf")
+        code, _, stderr, out = self.build(spec, "--isf", "--no-exports")
         self.assertEqual(code, 0, stderr)
         eq = site_of(out / "P.isf").find("EQUIPMENTS").findall("EQUIPMENT")[0]
         self.assertEqual(props_of(eq)["Select Model"][0], "SRX1600-AC")
@@ -146,7 +146,7 @@ class PowerCordSubmodelTests(SrxBase):
         cords = [p for p in model.props if p.label == "Power Cord Selection"]
         self.assertEqual([int(p.id) for p in cords], [(2 << 16) | 31])
 
-        code, stdout, stderr, out = self.build(SRX_BUNDLE_SPEC, "--isf")
+        code, stdout, stderr, out = self.build(SRX_BUNDLE_SPEC, "--isf", "--no-exports")
         self.assertEqual(code, 0, stderr + stdout)
         self.assertNotIn("sub-model", stdout)
         eq = site_of(out / "Example-Firewall.isf").find("EQUIPMENTS").findall("EQUIPMENT")[0]
@@ -170,7 +170,7 @@ class LooseFallbackTests(SrxBase):
         spec = {"project": "P", "sites": [{"name": "Firewall", "lines": [
             {"sku": "B-SRX1600-AC-NOPE9", "qty": 1, "placement": "misc"},
             {"sku": "FAKE-DAC-1M", "qty": 2}]}]}
-        code, _, stderr, out = self.build(spec, "--isf")
+        code, _, stderr, out = self.build(spec, "--isf", "--no-exports")
         self.assertEqual(code, 0, stderr)
         self.assertNotIn("warning:", stderr)
         misc = site_of(out / "P.isf").find("MISCPARTS").findall("MISCPART")
@@ -191,10 +191,14 @@ class LooseFallbackTests(SrxBase):
         self.assertTrue(any("SRX SKU" in e for e in json.loads(stdout)["errors"]))
 
     def test_no_warning_without_isf(self):
+        # The .isf is always built now, so an unresolved SRX SKU stops the build,
+        # and without an .isf nothing can be exported.
         spec = {"project": "P", "sites": [{"name": "S", "lines": [{"sku": "B-SRX1600-AC-NOPE9", "qty": 1}]}]}
-        code, _, stderr, _ = self.build(spec)
-        self.assertEqual(code, 0, stderr)
-        self.assertNotIn("SRX SKU", stderr)
+        code, _, stderr, out = self.build(spec)
+        self.assertEqual(code, cli.EXIT_ISF_ERRORS, stderr)
+        self.assertIn("SRX SKU", stderr)
+        self.assertIn("export refused: exports are built from the .isf, and no .isf was written", stderr)
+        self.assertEqual([p.name for p in out.iterdir()] if out.exists() else [], [])
 
 
 class BundleExportTests(SrxBase):

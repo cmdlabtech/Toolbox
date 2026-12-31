@@ -8,6 +8,7 @@ They are not copied from any Intangi catalog and do not exist in one.
 from __future__ import annotations
 
 import plistlib
+import re
 import zlib
 from pathlib import Path
 
@@ -475,3 +476,23 @@ def add_cord_rules(cache: Path) -> None:
         "<COLUMN>c15\tPwr Cord, 10A/250V, 2.5m, Europe C15 HighTemp\tPwr Cord, 10A/250V, 2.5m, US/Canada C15 HighTemp</COLUMN>\n"
         "</DATA>\n</LOOKUP>\n"
     ))
+
+
+FULL_PRICE_LIST = "Fake Full Price List (USD)"
+
+
+def add_full_price_list(cache: Path) -> None:
+    """A downloaded fake list that prices every part in the fake cache at 10."""
+    from irisbom import modfile
+    cache = Path(cache)
+    ids = []
+    for path in sorted((cache / "part").glob("part_*.mod")):
+        _, body = modfile.read_mod(path)
+        ids += re.findall(r"<PARTID>([^<]*)</PARTID>", body)
+    deploy = cache / "deploy"
+    deploy.mkdir(parents=True, exist_ok=True)
+    (deploy / "plist920008.mod").write_bytes(_plist(
+        "920008", FULL_PRICE_LIST, "840", [(pid, "10", "") for pid in sorted(set(ids) | {str(n) for n in range(900000, 999999)})]))
+    idx = deploy / "price_9_20001231120000.idx"
+    entry = _price_index([("920008", FULL_PRICE_LIST, "20001204101500")])
+    idx.write_bytes(idx.read_bytes() + entry if idx.exists() else entry)

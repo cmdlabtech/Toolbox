@@ -21,6 +21,7 @@ class PickerStopTests(PickerBase):
         super().setUp()
         self.args = self.setup_pickers()
         self.template = fixtures.make_template(self.dir / "template.isf")
+        fixtures.add_full_price_list(self.dir / "fake" / "Intangi" / "cache")
         self.count = 0
 
     def run_build(self, data, *extra, csv_text=None):
@@ -32,7 +33,7 @@ class PickerStopTests(PickerBase):
             spec = self.dir / "P.csv"
             spec.write_text(csv_text)
         return run_cli(*self.args, "build", "--spec", str(spec), "--out", str(self.out),
-                       "--template", str(self.template), "--isf", "--format", "csv", *extra)
+                       "--template", str(self.template), "--isf", "--price-list", fixtures.FULL_PRICE_LIST, "--format", "csv", *extra)
 
     def build(self, lines, *extra):
         return self.run_build({"project": "P", "sites": [{"name": "S", "lines": lines}]}, *extra)

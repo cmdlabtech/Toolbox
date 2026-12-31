@@ -56,10 +56,13 @@ class IncludedCordExports(UsCordBase):
         )))
 
     def export(self, lines, *extra):
+        fixtures.add_full_price_list(self.dir / "fake" / "Intangi" / "cache")
         self.out = self.dir / f"export-{len(list(self.dir.glob('export-*')))}"
         data = {"project": "P", "vendor": "juniper", "sites": [{"name": "S", "lines": lines}]}
+        if "--price-list" not in extra:
+            extra = ("--price-list", fixtures.FULL_PRICE_LIST, *extra)
         result = run_cli(*self.args, "build", "--spec", str(self.write_spec(data)),
-                         "--out", str(self.out), "--format", "both", *extra)
+                         "--out", str(self.out), "--template", str(self.template), "--format", "both", *extra)
         return result
 
     def csv_rows(self, name="P-bom.csv"):
@@ -149,10 +152,22 @@ class IncludedCordExports(UsCordBase):
             {"sku": "FAKE-EX-48T", "qty": 1},
             {"sku": "FAKE-CORD-C13", "qty": 1, "parent": "FAKE-EX-48T", "included": True},
         ])
+        # An unresolved cord stops the .isf, and exports are built only from the .isf.
+        self.assertEqual(code, 3, stderr)
+        self.assertIn("FAKE-EX-48XP: stop and ask", stderr)
+        self.assertIn("export refused: exports are built from the .isf, and no .isf was written", stderr)
+        self.assertEqual([p.name for p in self.out.iterdir()] if self.out.exists() else [], [])
+
+        # With the cord chosen, the listed included cord is kept once and not guessed again.
+        code, _, stderr = self.export([
+            {"sku": "FAKE-EX-48XP", "qty": 1, "power_cord": "Pwr Cord, US, C13"},
+            {"sku": "FAKE-EX-48T", "qty": 1},
+            {"sku": "FAKE-CORD-C13", "qty": 1, "parent": "FAKE-EX-48T", "included": True},
+        ])
         self.assertEqual(code, 0, stderr)
         rows = self.csv_rows()[1:-1]
-        self.assertEqual([r[1] for r in rows], ["FAKE-EX-48XP", "FAKE-EX-48T", "FAKE-CORD-C13"])
-        self.assertIn("FAKE-EX-48XP: no included power cord line added to exports", stderr)
+        self.assertEqual([r[1] for r in rows].count("FAKE-CORD-C13"), 2, rows)
+        self.assertEqual([r[1] for r in rows if not r[1].startswith("FAKE-CORD-")], ["FAKE-EX-48XP", "FAKE-EX-48T"])
 
     def test_included_cords_do_not_change_pricing_or_totals(self):
         fixtures.add_price_lists(self.cache)

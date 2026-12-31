@@ -39,6 +39,7 @@ class Verify470(Base):
         self.args, paths = self.fake()
         add_license_catalog(paths["cache"])
         self.template = fixtures.make_template(self.dir / "template.isf")
+        fixtures.add_full_price_list(self.dir / "fake" / "Intangi" / "cache")
         self.n = 0
 
     def run_build(self, lines, form_470=None, *extra):
@@ -49,7 +50,7 @@ class Verify470(Base):
             data["form_470"] = form_470
         spec = self.write_spec(data)
         code, stdout, stderr = run_cli(*self.args, "build", "--spec", str(spec), "--out", str(self.out),
-                                      "--template", str(self.template), "--isf", "--format", "both", *extra)
+                                      "--template", str(self.template), "--isf", "--price-list", fixtures.FULL_PRICE_LIST, "--format", "both", *extra)
         return code, stdout, stderr, spec
 
     def verify(self, spec, *extra):
@@ -139,12 +140,14 @@ class Verify470(Base):
         self.assertTrue((self.out / "P.isf").exists())
         self.assertIn("export refused until verify is clean", stderr)
 
-        # Without --isf there is no built .isf to verify, so export is refused too.
+        # Without --template no .isf can be built, so nothing is verified or exported.
         self.n += 1
         out = self.dir / "no-isf"
-        code, _, stderr = run_cli(*self.args, "build", "--spec", str(spec), "--out", str(out))
-        self.assertEqual(code, cli.EXIT_VERIFY)
-        self.assertIn("verify needs the built .isf", stderr)
+        code, _, stderr = run_cli(*self.args, "build", "--spec", str(spec), "--out", str(out),
+                                  "--price-list", fixtures.FULL_PRICE_LIST)
+        self.assertEqual(code, cli.EXIT_USAGE)
+        self.assertIn("--template is required", stderr)
+        self.assertIn("export refused: exports are built from the .isf, and no .isf was written", stderr)
         self.assertEqual(list(out.iterdir()) if out.exists() else [], [])
 
     def test_spec_without_requirements_fails_verify(self):
