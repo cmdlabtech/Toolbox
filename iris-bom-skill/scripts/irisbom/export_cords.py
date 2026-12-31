@@ -163,14 +163,10 @@ def with_included_cords(
             if not selectors:
                 continue
             attached = children.get(id(line), [])
-            psu_children = sum(
-                int(c.get("qty") or 0) > 0 and configure._is_psu(c, index) for c in attached
-            )
             grouped: dict[str, dict[str, Any]] = {}
-            slots = sorted({p.instance for p in selectors})
-            for n, instance in enumerate(slots):
-                included = n == 0 or psu_children >= n
-                if not included:
+            quantities = configure.cord_quantities(model, line, attached, index)
+            for instance, count in quantities.items():
+                if count <= 0:
                     continue
                 sel = next(p for p in selectors if p.instance == instance)
                 value, code, err = configure.choose_cord(
@@ -184,7 +180,7 @@ def with_included_cords(
                 if not value:
                     continue
                 if value in grouped:
-                    grouped[value]["qty"] += qty
+                    grouped[value]["qty"] += qty * count
                     continue
                 if lookup is None:
                     lookup = _CordParts(store, index)
@@ -201,7 +197,7 @@ def with_included_cords(
                     continue
                 cord_line: dict[str, Any] = {
                     "sku": cord_sku,
-                    "qty": qty,
+                    "qty": qty * count,
                     "description": value,
                     "manufacturer": (
                         index.get("manufacturers", {}).get(str(cord.get("manufacturer_id") or ""), "")

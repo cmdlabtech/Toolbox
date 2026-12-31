@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import json
 import sys
 import unittest
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import fixtures  # noqa: E402
-from irisbom import catalog, export_cords, modfile, pricing, spec as specmod  # noqa: E402
+from irisbom import catalog, export_cords, isf, modfile, pricing, spec as specmod  # noqa: E402
 from irisbom.models import ModelStore  # noqa: E402
 from test_iris_bom import run_cli  # noqa: E402
 from test_us_cords import C13, C15, UsCordBase  # noqa: E402
@@ -205,6 +206,48 @@ class IncludedCordExports(UsCordBase):
                          ("", "  INCLUDED: Cord, US, C13", "2"))
         self.assertNotIn("warning:", stderr)
 
+
+    def test_dual_psu_switch_exports_the_same_cord_quantity_as_the_isf(self):
+        # One shared cord selector, as on the switches that store several cords
+        # in a single "Power Cord Qty" property.
+        family = self.cache / "prod" / f"prod{fixtures.CORD_FAMILY_ID}_1.mod"
+        _, body = modfile.read_mod(family)
+        body = re.sub(r"<SUBMODEL>\n<SUBMODID>3</SUBMODID>.*?</SUBMODEL>\n", "", body, flags=re.S)
+        family.write_bytes(W(body))
+        sub = self.cache / "prod" / f"prod{fixtures.CORD_SUB_ID}_1.mod"
+        _, body = modfile.read_mod(sub)
+        quantity = fixtures._prop_filters("32", "Power Cord Qty", [], valuedef="1")
+        sub.write_bytes(W(body.replace("</PROPERTIES>", quantity + "</PROPERTIES>")))
+
+        code, _, stderr = self.export([
+            {"sku": "FAKE-EX-48MP", "qty": 3},
+            {"sku": "FAKE-CORD-PSU", "qty": 6, "parent": "FAKE-EX-48MP"},
+            {"sku": "FAKE-EX-48T", "qty": 1},
+            {"sku": "FAKE-CORD-PSU", "qty": 1, "parent": "FAKE-EX-48T"},
+        ], "--template", str(self.template), "--isf")
+        self.assertEqual(code, 0, stderr)
+        header, *rows = self.csv_rows("P-juniper-bom.csv")
+        cords = [dict(zip(header, r)) for r in rows if r[1] in ("FAKE-CORD-C13", "FAKE-CORD-C15")]
+        self.assertEqual(
+            [(r["Part Number"], r["Qty"], r["Parent SKU"], r["Unit Price"], r["Total"]) for r in cords],
+            [("FAKE-CORD-C15", "6", "FAKE-EX-48MP", "incl.", "0.00"),
+             ("FAKE-CORD-C13", "1", "FAKE-EX-48T", "incl.", "0.00")],
+        )
+        self.assertEqual(
+            sorted((r[1], r[4], r[5]) for r in self.csv_rows() if r[4] == "incl."),
+            [("FAKE-CORD-C13", "incl.", "1"), ("FAKE-CORD-C15", "incl.", "6")],
+        )
+
+        root = isf.decode_isf(self.out / "P.isf").root
+        written = []
+        for eq in root.iter_descendants():
+            if eq.tag != "EQUIPMENT":
+                continue
+            props = {p.text_of("LABEL"): p.text_of("VALUE")
+                     for p in eq.find("PROPERTYS").findall("PROPERTY")}
+            written.append((props["Power Cord Selection"],
+                            int(props["Power Cord Qty"]) * int(props["Quantity Multiplier"])))
+        self.assertEqual(sorted(written), sorted((r["Description"], int(r["Qty"])) for r in cords))
 
 if __name__ == "__main__":
     unittest.main()

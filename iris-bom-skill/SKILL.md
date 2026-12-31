@@ -255,8 +255,9 @@ device's Iris model and its cord rules. The part number is the one the Iris
 model assigns to that cord option. If the model assigns none, the part number
 is left blank and the description still names the selected cord.
 
-The quantity is one cord per included power cord slot per device, as in the
-`.isf`. Unit Price is `incl.`, and Sub Total and Total are zero. These lines
+The quantity is the number of cords written in the `.isf` for the device,
+multiplied by the number of devices. Each power supply gets its own cord; a
+device with no listed power supplies gets one cord. Unit Price is `incl.`, and Sub Total and Total are zero. These lines
 are not looked up in a price list, are not reported as unpriced, and do not
 count toward or against catalog pricing coverage. A line that actually needs
 a price is still reported as unpriced.
