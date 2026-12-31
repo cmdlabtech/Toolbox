@@ -70,11 +70,14 @@ By label and option text only (see `scripts/irisbom/configure.py`):
   `model_option`. Unused pickers are written empty.
 - Regulatory domain (label contains "Regulatory Domain"): option whose text is
   exactly the region code.
-- Power cords (`Power Cord Selection`, plus `Power Cord Quantity` and
-  `Make Power Cords INCLUDED` in the same slot): the option mentioning the
-  region; ties broken by plain-text preferences, then by Iris's own
-  localization table for the country. Extra slots are included only when the
-  BOM lists a power supply under the device.
+- Power cords (`Power Cord Selection`, plus `Power Cord Quantity` or
+  `Power Cord Qty` and `Make Power Cords INCLUDED` in the same slot): an
+  explicit `power_cord`, otherwise the US cord chosen from the device's model
+  rules. Power supplies are counted per parent device from their total
+  quantities in the spec. A device with one shared cord selector stores the
+  number of listed power supplies in that selector's quantity (one cord when
+  none are listed). On a device with separate cord slots, the first slot is
+  included and each listed power supply enables a further slot.
 - Quantity Multiplier: id and flags taken from the template's device. The
   device itself and each child are `EQPART` records; the device's `PRT_QTY` is 1, and a child's
   `PRT_QTY` is the number of that child per parent device. Iris multiplies it
