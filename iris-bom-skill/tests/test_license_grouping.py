@@ -1,7 +1,7 @@
 
 """Standalone licenses go into the catalog's separate license products.
 
-The catalog shape follows the Lake Station case: a standalone subscription is
+The catalog shape represents a case where a standalone subscription is
 accepted both by a switch's sub-model and by a separate license product.
 Ids are fake; product names follow the Iris catalog.
 """
@@ -200,7 +200,7 @@ class LicenseGroupingTests(Base):
                     self.assertIn(message, stderr)
                 self.assertFalse((self.out / "P.isf").exists())
 
-    def test_lake_station_aruba_licenses_go_to_central_licenses(self):
+    def test_aruba_licenses_go_to_central_licenses(self):
         code, stdout, stderr = self.build([
             {"sku": "Q9Y60AAE", "qty": 157},
             {"sku": "FAKE-LC-SW1", "qty": 3},
