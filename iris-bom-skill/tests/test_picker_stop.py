@@ -154,12 +154,11 @@ class StopAndAsk(PickerStopTests):
         # Existing catalog support services keep their previous placement.
         code, _, stderr = self.build([
             {"sku": "FAKE-GW-1", "qty": 1},
-            {"sku": "FAKE-SUB-3Y", "qty": 1},
             {"sku": "FAKE-SVC-XYZ", "qty": 1, "description": "Professional services installation"},
         ], "--json")
         self.assertEqual(code, 0, stderr)
         _, misc = self.contents()
-        self.assertEqual(misc, [("910005", "1"), ("930009", "1")])
+        self.assertEqual(misc, [("930009", "1")])
 
 
 if __name__ == "__main__":

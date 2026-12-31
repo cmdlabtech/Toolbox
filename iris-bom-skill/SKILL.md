@@ -198,9 +198,26 @@ Only when the user explicitly wants a specific part as a loose part, set
 `misc`). This applies to that top-level line only and places it under
 Miscellaneous Parts. There is no global setting for this.
 
-Optics, cables, power cords, mounts, licenses, subscriptions, and support
-SKUs are normally loose parts and are still placed under Miscellaneous Parts
-without a warning.
+**Standalone licenses**
+
+Before normal placement, a license line with no `parent` is grouped under a
+device on the same site when that device, or one of its sub-models, accepts
+the license. The Iris model identifies these through a license or subscription
+picker (by option text or part id) or through a model rule that assigns the
+license part to a property. The Iris catalog description of the part also
+identifies licenses and subscriptions. The SKU itself is not used to decide
+whether a part is a license.
+
+If exactly one device line accepts the license, it becomes a child of that
+device, and its total quantity is divided by the device's quantity. If several
+device lines accept it, or none does, the build stops before writing the
+`.isf` and lists the candidates. Stop and ask the user. An explicit `parent`
+is always respected. An explicit `"placement": "misc"` on the license line
+keeps that line under Miscellaneous Parts, and a license that is itself a
+configurable product keeps its normal placement.
+
+Optics, cables, power cords, mounts, and support SKUs are normally loose
+parts and are still placed under Miscellaneous Parts without a warning.
 
 Labor, installation, and other professional services cannot be placed in
 Iris. Keep them out of the spec and track them separately. The spec has no
