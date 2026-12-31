@@ -270,11 +270,15 @@ class BuildTests(Base):
         self.assertEqual(code, 0, stderr)
         self.assertTrue(list(out.glob("P*.isf")))
 
-    def test_region_without_option_fails(self):
+    def test_non_us_region_still_sets_us_domain(self):
+        # US regulatory domain and US cords are always used, even if a spec asks for another region.
         spec = {"project": "P", "region": "ZZ", "sites": [{"name": "S", "lines": [{"sku": "FAKEAP7-US", "qty": 1}]}]}
-        code, _, stderr, _ = self.build(spec, "--isf")
-        self.assertEqual(code, cli.EXIT_ISF_ERRORS)
-        self.assertIn("no option labeled 'ZZ'", stderr)
+        code, stdout, stderr, out = self.build(spec, "--isf")
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("region ZZ was requested; US regulatory domain and US power cords are always used", stderr)
+        root = isf.decode_isf(out / "P.isf").root
+        values = [(n.text_of("LABEL"), n.text_of("VALUE")) for n in root.iter_descendants() if n.tag == "PROPERTY"]
+        self.assertIn(("Fake Regulatory Domain / Region:", "US"), values)
 
     def test_template_without_device_is_rejected(self):
         code, _, stderr, _ = self.build(LAB_SPEC, "--isf", template_kw={"with_equipment": False})

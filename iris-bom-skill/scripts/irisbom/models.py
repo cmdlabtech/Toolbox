@@ -160,7 +160,7 @@ def parse_props(body: str, source: str = "") -> list[PropDef]:
     return props
 
 
-_INSTANCE_KEYS = ("INSTANCE", "SUBMODELID", "SUBID", "SEQUENCE", "OFFSET", "INDEX", "ID")
+_INSTANCE_KEYS = ("INSTANCE", "SUBMODID", "SUBMODELID", "SUBID", "SEQUENCE", "OFFSET", "INDEX", "ID")
 
 
 def parse_submodels(body: str, parent_productid: str, store: ModelStore) -> tuple[list[SubModel], list[str]]:

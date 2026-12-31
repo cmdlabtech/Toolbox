@@ -55,7 +55,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--out", default="", help="Output folder when --client-root is not used")
     s.add_argument("--basename", default="")
     s.add_argument("--vendor", default="", help="Override the spec vendor (juniper writes the Juniper CSV)")
-    s.add_argument("--region", default="", help="Region code for AP domain and power cords (default US)")
+    s.add_argument("--region", default=None,
+                   help="Region code for AP domain and power cords (default US; US is always used)")
     s.add_argument("--country", default="", help="Country name as written in Iris, if not derivable from --region")
     s.add_argument("--format", choices=("xlsx", "csv", "both"), default="xlsx",
                    help="BOM file type: xlsx (default), csv (same columns as the xlsx), or both")
@@ -179,8 +180,14 @@ def _unique(path: Path) -> Path:
 def _build(args, cache: Path, index: dict[str, Any]) -> int:
     spec = specmod.load_spec(Path(args.spec))
     region = (args.region or spec.get("region") or "US").upper()
-    lines = specmod.all_lines(spec)
     summary: dict[str, Any] = {"files": [], "notes": [], "warnings": [], "errors": []}
+    if region != "US":
+        # Standing rule: US regulatory domain and US power cords, always.
+        summary["warnings"].append(
+            f"region {region} was requested; US regulatory domain and US power cords are always used"
+        )
+        region = "US"
+    lines = specmod.all_lines(spec)
 
     # Resolve the price list first, so a bad name writes nothing.
     book = None

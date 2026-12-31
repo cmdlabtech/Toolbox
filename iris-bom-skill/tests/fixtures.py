@@ -327,3 +327,151 @@ def add_unrelated_unit_mismatch_row(cache: Path) -> None:
         return body.replace("</DETAILS>", row + "</DETAILS>", 1)
 
     _rewrite_body(cache / "deploy" / "plist920001.mod", edit)
+
+
+# ---------------------------------------------------------------- US cord rules
+# Fake EX4400-style family. The layout mirrors the real catalog's structure
+# (SUBMODID/PRODID cord sub-models, filter tags on the model options, rules
+# that set the power supply from the model and the cord slot from a cable
+# variable, and a country lookup for the cable variables), but every id,
+# code, and part number is invented and starts with 9.
+
+CORD_FAMILY_ID = "900301"
+CORD_SUB_ID = "900309"
+CORD_LOOKUP_ID = "900377"
+
+# label: (option id, filters)
+CORD_MODELS = {
+    "FAKE-EX-48T": ("11", 8 | 2 | 64 | 1024),        # 48p, non-PoE, FB, AC -> 550W -> C13
+    "FAKE-EX-48MP": ("28", 8 | 1 | 64 | 128 | 1024),  # 48p, PoE, FB, AC -> 1600W -> C15
+    "FAKE-EX-48XP": ("54", 8 | 1 | 64 | 1024 | 16777216),  # two power-supply rules match
+    "FAKE-EX-48T-DC": ("22", 8 | 2 | 64 | 2048),     # DC supply: no AC cord rule
+}
+CORD_PARTS = {
+    "FAKE-EX-48T": ("910301", "Fake 48-port switch"),
+    "FAKE-EX-48MP": ("910302", "Fake 48-port multigigabit PoE switch"),
+    "FAKE-EX-48XP": ("910303", "Fake 48-port PoE switch with 2000W supply"),
+    "FAKE-EX-48T-DC": ("910304", "Fake 48-port DC switch"),
+    "FAKE-SFPP-10G-SR": ("910305", "Fake 10G SR SFP+ transceiver"),
+    "FAKE-QSFP-100G-SR4": ("910306", "Fake 100G SR4 QSFP28 transceiver"),
+    "FAKE-100G-DAC-1M": ("910307", "Fake 100G DAC cable, 1m"),
+    "FAKEAP9-WW": ("910308", "Fake AP9 access point, worldwide domain only"),
+}
+
+# (option id, label) of the fake shared cord picker.
+CORD_OPTIONS = [
+    ("1", "No selection at this time (no changes in BOM)"),
+    ("2", "Straight Power Cords"),
+    ("5", "Pwr Cord, US, C13"),
+    ("6", "Pwr Cord, Australia, C13"),
+    ("9", "Pwr Cord, Europe, C13"),
+    ("146", "Pwr Cord, 10A/250V, 2.5m, US/Canada C15 HighTemp"),
+    ("137", "Pwr Cord, 10A/250V, 2.5m, Europe C15 HighTemp"),
+    ("195", "Pwr Cord, 16A/250V, 2.5m, Japan/US, C19 @70-80mm"),
+    ("262", "Pwr Cord, 15A/250V, 2.5m, US, C14 to C19 jumper"),
+    ("164", "Pwr Cord, North America, 250V 30A, 4.5m"),
+]
+
+
+def _prop_filters(pid, label, options, valuedef="", codedef=""):
+    """options: (option id, label, filters)."""
+    opts = "<OPTIONS>\n" + "".join(
+        "<OPTION>\n" + _leafs(OPTIONID=c, LABEL=l, TOOLTIP="", FILTERS=f, FLAGS="0") + "</OPTION>\n"
+        for c, l, f in options
+    ) + "</OPTIONS>\n" if options else ""
+    return (
+        "<PROPERTY>\n"
+        + _leafs(PRODUCTID="900301", MODELVER="1", PROPERTYID=pid, LABEL=label, DATATYPE="1",
+                 TOOLTIP="", PROPFLAGSDEF="0", VALUEDEF=valuedef, CODEDEF=codedef, SEQUENCE=pid)
+        + opts + "</PROPERTY>\n"
+    )
+
+
+def _rule(cond, effect):
+    return "<INTERPROP>\n" + _leafs(RULEID="1", CONDITION=cond, EFFECT=effect) + "</INTERPROP>\n"
+
+
+def add_cord_rules(cache: Path) -> None:
+    cache = Path(cache)
+    with (cache / "part" / "part_3.mod").open("wb") as fh:
+        fh.write(wrap("".join(
+            "<PART>\n" + _leafs(PARTID=pid, PARTNUMBER=sku, DESCRIPTION=desc, MANUFACTURERID="99") + "</PART>\n"
+            for sku, (pid, desc) in CORD_PARTS.items())))
+    listing = "".join(
+        "<LISTINGITEM>\n" + _leafs(PARTNUMBER=sku, PRODUCTID=CORD_FAMILY_ID, MODELVER="1",
+                                   LABEL="Fake EX family", TYPELABEL="Switch", MANUNAME="Fakevendor Networks")
+        + "</LISTINGITEM>\n"
+        for sku in CORD_MODELS
+    ) + (
+        "<LISTINGITEM>\n" + _leafs(PARTNUMBER="FAKEAP9-WW", PRODUCTID="900302", MODELVER="1",
+                                   LABEL="Fake AP9", TYPELABEL="Wireless", MANUNAME="Fakevendor Networks")
+        + "</LISTINGITEM>\n"
+    )
+    with (cache / "misc" / "prodlist_3.mod").open("wb") as fh:
+        fh.write(wrap(listing))
+
+    props = (
+        _prop_filters("5", "Select Model_", [(c, l, f) for l, (c, f) in CORD_MODELS.items()])
+        + _prop_filters("21", "Power Supply in Slot 0", [
+            ("1", "550W AC Power Supply, Front-to-Back airflow", ""),
+            ("2", "550W DC Power Supply, Front-to-Back airflow", ""),
+            ("6", "1600W AC Power Supply, Front-to-Back airflow", ""),
+            ("8", "2000W AC Power Supply, Front-to-Back airflow", ""),
+        ])
+        + _prop_filters("29", "Power Supply in Slot 1", [
+            ("8", "None", ""),
+            ("1", "550W AC Power Supply, Front-to-Back airflow", ""),
+            ("6", "1600W AC Power Supply, Front-to-Back airflow", ""),
+        ], valuedef="None", codedef="8")
+        + _prop_filters("132", "c13 cable", [])
+        + _prop_filters("133", "c15 cable", [])
+        + _prop_filters("134", "Unlock PS0 Cord Selection", [("1", "TRUE", ""), ("2", "FALSE", "")],
+                        valuedef="FALSE", codedef="2")
+        + _prop_filters("135", "Unlock PS1 Cord Selection", [("1", "TRUE", ""), ("2", "FALSE", "")],
+                        valuedef="FALSE", codedef="2")
+    )
+    subs = "".join(
+        "<SUBMODEL>\n" + _leafs(SUBMODID=inst, PRODID=CORD_SUB_ID, VERSION="0") + "</SUBMODEL>\n"
+        for inst in ("1", "3")
+    )
+    env = (
+        "<ENVIRONMENT>\n"
+        + _leafs(RULEID="1", CONDITION="$TRUE$",
+                 EFFECT=f"($PROP132$=$LOOK({CORD_LOOKUP_ID}|\x1eSYSTEM.CNTRY\x1e|2)UP$)"
+                        f"$AND$($PROP133$=$LOOK({CORD_LOOKUP_ID}|\x1eSYSTEM.CNTRY\x1e|3)UP$)")
+        + "</ENVIRONMENT>\n"
+    )
+    rules = "".join([
+        _rule("($PROP5$&$FILTAG8$)$AND$($PROP5$&$FILTAG2$)$AND$($PROP5$&$FILTAG64$)$AND$($PROP5$&$FILTAG1024$)",
+              "($PROP21$=$OPT1$$LOCK$)"),
+        _rule("($PROP5$&$FILTAG8$)$AND$($PROP5$&$FILTAG1$)$AND$($PROP5$&$FILTAG1024$)", "($PROP21$=$OPT6$$LOCK$)"),
+        _rule("($PROP5$&$FILTAG16777216$)", "($PROP21$=$OPT8$$LOCK$)"),
+        _rule("($PROP5$&$FILTAG2048$)", "($PROP21$=$OPT2$$LOCK$)"),
+        _rule("($PROP21$=$OPT1$)$AND$($PROP134$=$OPT2$)", "($PROP65567$=$PROP132$)"),
+        _rule("($PROP21$=$OPT6$)$OR$($PROP21$=$OPT8$)$AND$($PROP134$=$OPT2$)", "($PROP65567$=$PROP133$)"),
+        _rule("($PROP29$=$OPT1$)$AND$($PROP135$=$OPT2$)", "($PROP196639$=$PROP132$)"),
+        _rule("($PROP29$=$OPT6$)$AND$($PROP135$=$OPT2$)", "($PROP196639$=$PROP133$)"),
+    ])
+    body = (
+        _model(props, subs)
+        + "<RULES>\n<ENVIRONMENTRULES>\n" + env + "</ENVIRONMENTRULES>\n"
+        + "<INTERPROPRULES>\n" + rules + "</INTERPROPRULES>\n</RULES>\n"
+    )
+    (cache / "prod" / f"prod{CORD_FAMILY_ID}_1.mod").write_bytes(wrap(body))
+    cord_props = _prop_filters("31", "Power Cord Selection", [(c, l, "") for c, l in CORD_OPTIONS],
+                               valuedef="No selection at this time (no changes in BOM)", codedef="1")
+    (cache / "prod" / f"prod{CORD_SUB_ID}_1.mod").write_bytes(wrap(_model(cord_props)))
+    ap_props = _prop(
+        "924", "Fake Regulatory Domain / Region:", flags="9204",
+        options=[("987", "WW", ""), ("989", "EU", "")], valuedef="WW", codedef="987",
+    )
+    (cache / "prod" / "prod900302_1.mod").write_bytes(wrap(_model(ap_props)))
+    (cache / "misc" / "look_3.mod").write_bytes(wrap(
+        f"<LOOKUP>\n<LOOKUPID>{CORD_LOOKUP_ID}</LOOKUPID>\n<LABEL>Fake Power Cables Localization</LABEL>\n"
+        "<FLAGS>0</FLAGS>\n<DATA>\n"
+        "<COLUMN>CountryNumb\t99001\t99002</COLUMN>\n"
+        "<COLUMN>Country\tTestland\tUnited States</COLUMN>\n"
+        "<COLUMN>c13\tPwr Cord, Europe, C13\tPwr Cord, US, C13</COLUMN>\n"
+        "<COLUMN>c15\tPwr Cord, 10A/250V, 2.5m, Europe C15 HighTemp\tPwr Cord, 10A/250V, 2.5m, US/Canada C15 HighTemp</COLUMN>\n"
+        "</DATA>\n</LOOKUP>\n"
+    ))
