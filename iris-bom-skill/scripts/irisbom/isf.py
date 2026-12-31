@@ -361,7 +361,18 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
             if not cpart:
                 errors.append(f"{prefix}child {child['sku']} of {sku} is not in your part catalog; left out")
                 continue
-            eqparts.append(_eqpart(cpart["partid"], child["sku"], 1, "3"))
+            # The spec gives a child's total quantity; Iris stores the quantity
+            # per parent device and multiplies it by the parent's quantity.
+            parent_qty = rec["qty"]
+            per_parent, remainder = divmod(child["qty"], parent_qty) if parent_qty > 0 else (0, 1)
+            if parent_qty <= 0 or child["qty"] < 0 or remainder:
+                errors.append(
+                    f"{prefix}child {child['sku']} of {sku}: total quantity {child['qty']} cannot be split "
+                    f"evenly across {parent_qty} parent device(s); give the child a total that is a multiple "
+                    f"of {parent_qty}, or list it as its own line"
+                )
+                continue
+            eqparts.append(_eqpart(cpart["partid"], child["sku"], per_parent, "3"))
         node = copy.deepcopy(template.equipment)
         n = len(equipments) + 1
         node.children = [c for c in node.children if c.children is None]

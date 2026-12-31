@@ -75,6 +75,9 @@ By label and option text only (see `scripts/irisbom/configure.py`):
   region; ties broken by plain-text preferences, then by Iris's own
   localization table for the country. Extra slots are included only when the
   BOM lists a power supply under the device.
-- Quantity Multiplier: id and flags taken from the template's device.
+- Quantity Multiplier: id and flags taken from the template's device. The
+  device itself and each child are `EQPART` records; the device's `PRT_QTY` is 1, and a child's
+  `PRT_QTY` is the number of that child per parent device. Iris multiplies it
+  by the Quantity Multiplier.
 - If the template contains the same product, the ids and flags Iris wrote
   there take priority over model defaults.
