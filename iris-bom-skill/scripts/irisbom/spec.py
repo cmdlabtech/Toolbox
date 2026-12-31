@@ -6,12 +6,12 @@ JSON:
    "sites": [{"name": "Site 1", "lines": [
        {"sku": "...", "qty": 2, "description": "...", "parent": "",
         "unit_price": 0, "model_option": "", "family_sku": "", "iris_sku": "",
-        "power_cord": "", "included": false, "standalone": false, "duration": ""}]}]}
+        "power_cord": "", "placement": "", "included": false, "standalone": false, "duration": ""}]}]}
   A top-level "lines" list is treated as one site named "Site 1".
 
 CSV (header row required, case-insensitive):
   site, sku (or "part number"), qty (or "quantity"), description, parent
-  (or "parent sku"), unit_price, model_option, family_sku, iris_sku, power_cord
+  (or "parent sku"), unit_price, model_option, family_sku, iris_sku, power_cord, placement
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ FIELD_ALIASES = {
     "family_sku": "family_sku", "family sku": "family_sku",
     "iris_sku": "iris_sku", "iris sku": "iris_sku",
     "power_cord": "power_cord", "power cord": "power_cord",
+    "placement": "placement",
     "duration": "duration",
 }
 

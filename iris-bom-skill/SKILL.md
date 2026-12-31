@@ -175,15 +175,30 @@ Step 4 has these safety rules:
   subscriptions, support, and accessories, and child lines of a device are
   never resolved on their own.
 - If the option appears in such a picker on more than one product, or
-  matches more than one option on its product, nothing is guessed. The line
-  is placed as a loose part and a `warning:` line explains why. Set
-  `family_sku` (and `model_option`) on the line to place it as a device.
+  matches more than one option on its product, nothing is guessed. The build
+  stops with an error that explains why. Set `family_sku` (and
+  `model_option`) on the line to place it as a device.
 
-Loose-part fallback: optics, cables, power cords, mounts, licenses,
-subscriptions, and support SKUs are normally loose parts and are placed
-without a warning. Any other SKU that ends up under Miscellaneous Parts
-prints a `warning:` line, and an SRX SKU always does. Repeat every warning
-to the user.
+Unresolved parts: if a part does not resolve through these checks, the build
+fails before writing the `.isf` (exit code 3), including for SRX SKUs.
+`--allow-partial` does not override this. The error lists every unresolved
+part, the checks and pickers tried, and the closest candidates from the
+user's catalog, if any. Stop and ask the user how to resolve each part. Do
+not choose a candidate or set a loose-part placement without the user's
+answer. BOM exports follow the existing behavior and are still written.
+
+Only when the user explicitly wants a specific part as a loose part, set
+`"placement": "misc"` on that line (in CSV, set the `placement` column to
+`misc`). This applies to that top-level line only and places it under
+Miscellaneous Parts. There is no global setting for this.
+
+Optics, cables, power cords, mounts, licenses, subscriptions, and support
+SKUs are normally loose parts and are still placed under Miscellaneous Parts
+without a warning.
+
+Labor, installation, and other professional services cannot be placed in
+Iris. Keep them out of the spec and track them separately. The spec has no
+labor marker.
 
 ## Juniper SRX firewalls and pre-configured bundles
 
@@ -209,9 +224,8 @@ spec, with its quantity, duration, and list price. No separate bare-chassis
 line is added.
 
 If an SRX SKU (a SKU starting with `SRX` or `B-SRX`) cannot be matched to an
-SRX product or bundle option, it is still placed as a loose part under
-Miscellaneous Parts, and the build prints a `warning:` line that says so.
-Check any such line in Iris.
+SRX product or bundle option, the build stops before writing the `.isf` and
+reports the unresolved part. Stop and ask the user how to resolve it.
 
 Spec example:
 

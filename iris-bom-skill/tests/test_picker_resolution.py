@@ -164,31 +164,32 @@ class PickerSafetyTests(PickerBase):
         self.assertEqual([m.text_of("PARTID") for m in ds.find("MISCPARTS").findall("MISCPART")], ["930008"])
         self.assertNotIn("warning:", stderr)  # optics are expected loose parts
 
-    def test_shared_selection_option_is_ambiguous_and_warns(self):
+    def test_shared_selection_option_is_ambiguous_and_stops(self):
         idx = self.setup_index()
         prod, how = catalog.resolve_product(idx, "FAKE-SHARED-B")
         self.assertIsNone(prod)
         self.assertIn("selection picker of 2 products", how)
         code, _, stderr, isf = self.build_isf([{"sku": "FAKE-SHARED-B", "qty": 1}])
-        self.assertEqual(code, 0, stderr)
-        ds = site_of(isf)
-        self.assertEqual(ds.find("EQUIPMENTS").findall("EQUIPMENT"), [])
-        self.assertEqual(len(ds.find("MISCPARTS").findall("MISCPART")), 1)
-        self.assertIn("warning: S: FAKE-SHARED-B was placed as a loose part", stderr)
+        self.assertEqual(code, 3, stderr)
+        self.assertFalse(isf.exists())
+        self.assertIn("S: FAKE-SHARED-B:", stderr)
         self.assertIn("selection picker of 2 products", stderr)
+        self.assertIn("FAKE-AMB-A", stderr)
+        self.assertIn("FAKE-AMB-B", stderr)
 
     def test_two_options_matching_one_part_do_not_guess(self):
         idx = self.setup_index()
         # Exact option text only, so descriptive options never match by token.
         self.assertIsNone(catalog.resolve_product(idx, "FAKE-MULTI-1")[0])
 
-    def test_unexpected_loose_part_warns_but_accessories_do_not(self):
+    def test_unexpected_loose_part_stops_but_accessories_do_not(self):
         code, _, stderr, isf = self.build_isf([
             {"sku": "FAKE-SVC-XYZ", "qty": 1}, {"sku": "FAKE-DAC-1M", "qty": 2}])
-        self.assertEqual(code, 0, stderr)
-        self.assertIn("warning: S: FAKE-SVC-XYZ was placed as a loose part under Miscellaneous Parts", stderr)
-        self.assertNotIn("FAKE-DAC-1M was placed", stderr)
-        self.assertEqual(len(site_of(isf).find("MISCPARTS").findall("MISCPART")), 2)
+        self.assertEqual(code, 3, stderr)
+        self.assertFalse(isf.exists())
+        self.assertIn("1 unresolved part(s)", stderr)
+        self.assertIn("S: FAKE-SVC-XYZ:", stderr)
+        self.assertNotIn("S: FAKE-DAC-1M:", stderr)
 
     def test_selection_label_rules(self):
         for label in ("Select Configuration", "Select Bundle", "Chassis / Bundle", "Choose Edition"):
