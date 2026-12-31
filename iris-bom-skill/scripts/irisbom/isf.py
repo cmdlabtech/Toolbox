@@ -382,7 +382,13 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
             if not allow_partial:
                 errors.append(f"{prefix}{sku} left out of the .isf because of the error(s) above")
                 continue
-        eqparts = [_eqpart(part["partid"], iris_sku, 1, "1")]
+        # An automatically added license product is only a container, as in
+        # saved Iris projects: its own product part must not add another order.
+        # A license product the user listed keeps its own part.
+        if rec.get("license_container"):
+            eqparts = []
+        else:
+            eqparts = [_eqpart(part["partid"], iris_sku, 1, "1")]
         for child in rec["children"]:
             if child["qty"] == 0:
                 continue

@@ -200,21 +200,44 @@ Miscellaneous Parts. There is no global setting for this.
 
 **Standalone licenses**
 
-Before normal placement, a license line with no `parent` is grouped under a
-device on the same site when that device, or one of its sub-models, accepts
-the license. The Iris model identifies these through a license or subscription
-picker (by option text or part id) or through a model rule that assigns the
-license part to a property. The Iris catalog description of the part also
-identifies licenses and subscriptions. The SKU itself is not used to decide
-whether a part is a license.
+Before normal placement, every standalone license or subscription line goes
+into the separate license product in the user's Iris catalog on the same site.
+For HPE Aruba this is **Aruba Central Licenses**; for Juniper Mist access
+points this is **Juniper Mist Cloud AP Licenses**. Other dedicated license
+products, such as those for ClearPass or Juniper switch licenses, are used
+when they accept the license. A license is never automatically placed under a
+device, even when that device's picker accepts it.
 
-If exactly one device line accepts the license, it becomes a child of that
-device, and its total quantity is divided by the device's quantity. If several
-device lines accept it, or none does, the build stops before writing the
-`.isf` and lists the candidates. Stop and ask the user. An explicit `parent`
-is always respected. An explicit `"placement": "misc"` on the license line
-keeps that line under Miscellaneous Parts, and a license that is itself a
-configurable product keeps its normal placement.
+The Iris model identifies licenses through a license or subscription picker
+(by option text or part id) or through a model rule that assigns the license
+part to a property, including rules that combine picker option tokens. The
+Iris catalog description of the part also identifies licenses and
+subscriptions. The SKU itself is not used to decide whether a part is a
+license.
+
+A dedicated license product is a catalog product of type Software or Services
+whose catalog name describes a collection of licenses or subscriptions. The
+build chooses the one from the same manufacturer whose model accepts the
+license. If the spec already lists that product on the site, it is reused.
+Otherwise, the build adds one with a quantity of 1 and writes only the
+standalone licenses inside it. If the spec lists the license product itself,
+its own part is written at the quantity the spec gives for that line. The
+result never adds license quantities beyond those in the spec.
+
+If no separate license product accepts the license, or several do, or the
+spec lists the same license product more than once, the build stops before
+writing the `.isf` and lists the candidates. Stop and ask the user. There is
+no automatic fallback to Miscellaneous Parts.
+
+An explicit `parent` is always respected. An explicit `"placement": "misc"`
+on the license line keeps that line under Miscellaneous Parts.
+
+Licenses attached to or included with a device are unchanged. A standalone
+license is a separate top-level spec line with no `parent`. An attached
+license has a `parent`, and an included line is marked `"included": true` (or
+has a unit price of `incl.`). A pre-configured bundle, another license that is
+itself a configurable product, and licenses built into a device's own Iris
+model keep their normal placement.
 
 Optics, cables, power cords, mounts, and support SKUs are normally loose
 parts and are still placed under Miscellaneous Parts without a warning.
