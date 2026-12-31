@@ -393,15 +393,47 @@ python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>
   `form_470` is not checked against a Form 470 and still exports when the
   `.isf` is written and every line is priced.
 
+## Step 4c: recheck an .isf saved again in Iris
+
+Opening the generated .isf in Iris and saving it can rewrite quantities, drop
+parts, or change options. Recheck the saved file before using it:
+
+```bash
+python3 scripts/iris_bom.py recheck --spec spec.json --isf ./resaved.isf
+
+# Export from that re-saved file, only if the recheck is clean
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
+    --resaved-isf ./resaved.isf --price-list "USA Price List (USD)" --format both
+```
+
+- `recheck` rebuilds the expected project from the spec without writing it and
+  compares sites, devices, quantities, child parts, licenses, power cords and
+  their quantities, and selected options. It does not change the re-saved file.
+  `--template` is optional; pass the original template to reuse the layout and
+  settings of the first build.
+- It exits with 0 when the files match and 6 when there is any difference. Every
+  difference is printed with the site, the device or part, and the expected and
+  found values. Tell the user each difference.
+- When the spec carries `form_470`, the re-saved file is also checked against
+  those requirements. A spec without `form_470` skips that check.
+- Dates, drawing positions, record order, and additional properties that Iris
+  fills in are ignored. Iris may also store an included power cord as a child
+  part. When that part is the same selected cord in the same quantity, it is
+  accepted and exported as an `incl.` line. A different cord or quantity is
+  reported as a difference.
+- `build --resaved-isf` runs the same recheck first. If it fails, no exports
+  are written. If it passes, the output folder gets a copy of the re-saved
+  .isf and the exports are built from it, with the same catalog pricing rules.
+
 ## Exit codes
 
 - 0: success.
 - 2: preflight failed.
 - 3: the `.isf` could not be written, so the exports were refused.
-- 4: usage error, including a missing `--template`.
+- 4: usage error, including a missing `--template` or an unreadable re-saved file.
 - 5: pricing problem: no price list for exports, a refused price list, or an
   unpriced line.
-- 6: Form 470 verify found a mismatch, so the exports were refused.
+- 6: Form 470 verify found a mismatch, or a re-saved .isf differs from the build, so the exports were refused.
 
 ## Step 5: report back
 
@@ -409,7 +441,7 @@ Tell the user which files were written and repeat any `note:`, `warning:`,
 and `error:` lines. With pricing, say which price list and date it came from,
 that the figures are list prices before discount, and name every SKU that was
 not priced with its reason. For an `.isf`, ask them to open it in Iris, save it under a new name,
-and check each device's model, regulatory domain, and power cords.
+and check each device's model, regulatory domain, and power cords. After they save it, run `recheck` on the saved file (Step 4c).
 
 ## Limits and disclaimers
 

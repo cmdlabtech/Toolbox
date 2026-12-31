@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import __version__, catalog, clients, configure, export_cords, exports, isf, preflight, pricing, spec as specmod
-from . import isf_export, verify as verifymod
+from . import isf_export, recheck as recheckmod, verify as verifymod
 from .models import ModelStore
 
 EXIT_PREFLIGHT = 2
@@ -66,13 +66,23 @@ def _parser() -> argparse.ArgumentParser:
                    help="Downloaded Iris price list (id or name; see 'pricelists'). Required for exports")
     s.add_argument("--isf", action="store_true", help="Accepted for compatibility; the .isf is always written")
     s.add_argument("--no-exports", action="store_true", help="Write only the .isf, without BOM exports")
-    s.add_argument("--template", default="", help="A project you saved in your own Iris (always needed)")
+    s.add_argument("--template", default="", help="A project you saved in your own Iris (needed unless --resaved-isf)")
+    s.add_argument("--resaved-isf", default="",
+                   help="Export from an .isf opened and saved in Iris, after rechecking it against the spec")
     s.add_argument("--allow-partial", action="store_true", help="Write the .isf even if some lines failed")
     s.add_argument("--json", action="store_true", help="Print a JSON summary")
 
     s = sub.add_parser("verify", help="Compare a built .isf with the Form 470 requirements in the spec")
     s.add_argument("--spec", required=True, help="BOM spec (.json) carrying form_470")
     s.add_argument("--isf", required=True, help="The built .isf to check")
+    s.add_argument("--json", action="store_true", help="Print a JSON report")
+
+    s = sub.add_parser("recheck", help="Check an .isf saved again in Iris against the build from the spec")
+    s.add_argument("--spec", required=True, help="BOM spec (.json or .csv)")
+    s.add_argument("--isf", required=True, help="The .isf saved again in Iris")
+    s.add_argument("--template", default="", help="Original template (optional; the re-saved file provides the layout otherwise)")
+    s.add_argument("--country", default="", help="Country name as written in Iris")
+    s.add_argument("--allow-partial", action="store_true", help="Accept a spec that the original build accepted with --allow-partial")
     s.add_argument("--json", action="store_true", help="Print a JSON report")
 
     s = sub.add_parser("decode", help="Decompress an .isf to its XML payload")
@@ -169,6 +179,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _build(args, cache, index)
     if args.cmd == "verify":
         return _verify(args, index)
+    if args.cmd == "recheck":
+        return _recheck(args, cache, index)
     return EXIT_USAGE
 
 
@@ -201,6 +213,30 @@ def _verify(args, index: dict[str, Any]) -> int:
     else:
         for line in report.lines():
             print(line)
+    return 0 if report.ok else EXIT_VERIFY
+
+
+def _recheck(args, cache: Path, index: dict[str, Any]) -> int:
+    spec = specmod.load_spec(Path(args.spec))
+    try:
+        report = recheckmod.run(spec, Path(args.isf).expanduser(), cache=cache, index=index,
+                                template=args.template, country=args.country,
+                                allow_partial=args.allow_partial)
+    except recheckmod.RecheckError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.json:
+        out: dict[str, Any] = {"ok": report.ok, "differences": report.differences}
+        if report.verify is not None:
+            out["verify"] = {"ok": report.verify.ok, "form_470": report.verify.number,
+                             "mismatches": report.verify.mismatches}
+        print(json.dumps(out, indent=2))
+    else:
+        for line in report.lines():
+            print(line)
+        if report.verify is not None and report.verify.ok:
+            for line in report.verify.lines():
+                print(line)
     return 0 if report.ok else EXIT_VERIFY
 
 
@@ -263,7 +299,32 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
 
     code = 0
     built_isf: Optional[bytes] = None
-    if not args.template:
+    recheck_failed = False
+    if args.resaved_isf:
+        try:
+            checked = recheckmod.run(
+                spec, Path(args.resaved_isf).expanduser(), cache=cache, index=index,
+                template=args.template, country=args.country, allow_partial=args.allow_partial,
+            )
+        except recheckmod.RecheckError as exc:
+            summary["errors"].append(str(exc))
+            code = EXIT_USAGE
+            recheck_failed = True
+        else:
+            summary["recheck"] = {"ok": checked.ok, "differences": checked.differences}
+            if checked.ok:
+                assert checked.data is not None
+                isf_path = _unique(out_dir / f"{base}.isf")
+                built_isf = checked.data
+                isf_path.write_bytes(built_isf)
+                summary["files"].append(str(isf_path))
+                summary["notes"].append("recheck: clean; exporting from the re-saved .isf")
+            else:
+                summary["errors"] += [f"recheck difference: {d}" for d in checked.differences]
+                summary["errors"].append("export refused until the re-saved .isf matches the build")
+                code = EXIT_VERIFY
+                recheck_failed = True
+    elif not args.template:
         summary["errors"].append(
             "--template is required: a project saved from your own Iris with one site and one device. "
             "The .isf is the default output, and exports are built from it"
@@ -312,7 +373,9 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
 
     root = isf.decode_isf(built_isf).root if built_isf is not None else None
     export_allowed = not args.no_exports
-    if export_allowed and root is None:
+    if recheck_failed:
+        export_allowed = False
+    elif export_allowed and root is None:
         export_allowed = False
         summary["errors"].append("export refused: exports are built from the .isf, and no .isf was written")
         code = code or EXIT_ISF_ERRORS
@@ -334,7 +397,7 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
         code = code or EXIT_PRICING
     if export_allowed:
         # Exports are built from the .isf that was written, never straight from the spec.
-        export_spec = isf_export.spec_from_isf(root, spec, index, ModelStore(cache))
+        export_spec = isf_export.spec_from_isf(root, spec, index, ModelStore(cache), resaved=bool(args.resaved_isf))
         export_lines = specmod.all_lines(export_spec)
         pricing_report = pricing.apply(export_lines, index, book)
         currency = book.currency or "USD"

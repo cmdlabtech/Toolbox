@@ -41,7 +41,57 @@ def _multiplier(eq: Node) -> int:
     return 1
 
 
-def spec_from_isf(root: Node, spec: dict[str, Any], index: dict[str, Any], store: ModelStore) -> dict[str, Any]:
+def materialized_cords(
+    eq: Node, index: dict[str, Any], store: ModelStore, known_children: Optional[set[str]] = None
+) -> dict[int, str]:
+    """Included power cords that Iris also stored as child parts.
+
+    Iris-saved projects can list the selected included cord as an EQPART with
+    an INCLUDE count. Return those records mapped to the cord selection.
+    """
+    props = _props(eq)
+    selectors = [p for p in props if configure.CORD_SEL.match(p.text_of("LABEL") or "")]
+    if not selectors:
+        return {}
+    parts = []
+    block = eq.find("EQPARTS")
+    if block is not None:
+        parts = block.findall("EQPART")
+    candidates = [e for e in parts if (e.text_of("SOURCE") or "") != "1"
+                  and _int(e.text_of("INCLUDE"), 0) > 0]
+    if not candidates:
+        return {}
+    model = None
+    try:
+        model = store.load(eq.text_of("PRODUCTID") or "", eq.text_of("MODELVERSION") or "1")
+    except (OSError, ValueError):
+        pass
+    selected: dict[str, str] = {}
+    lookup = export_cords._CordParts(store, index)
+    for sel in selectors:
+        value = (sel.text_of("VALUE") or "").strip()
+        if not value or NO_SELECTION.match(value):
+            continue
+        cord_sku = ""
+        if model is not None:
+            msel = next((p for p in model.props if p.id == str(_int(sel.text_of("PROPERTYID")))), None)
+            if msel is not None:
+                cord, _ = lookup.find(msel, sel.text_of("CODE") or "")
+                cord_sku = str(cord["sku"]) if cord else ""
+        if not cord_sku and " - " in value:
+            cord_sku = value.split(" - ", 1)[0].strip()
+        if cord_sku:
+            selected[cord_sku.upper()] = value
+    out: dict[int, str] = {}
+    for e in candidates:
+        sku = (e.text_of("PRT_NUM") or "").strip().upper()
+        if sku in selected and (known_children is None or sku not in known_children):
+            out[id(e)] = selected[sku]
+    return out
+
+
+def spec_from_isf(root: Node, spec: dict[str, Any], index: dict[str, Any], store: ModelStore,
+                  resaved: bool = False) -> dict[str, Any]:
     by_id: dict[str, dict[str, Any]] = {}
     for p in index.get("parts", {}).values():
         by_id.setdefault(str(p.get("partid")), p)
@@ -53,7 +103,7 @@ def spec_from_isf(root: Node, spec: dict[str, Any], index: dict[str, Any], store
         if design is not None:
             eqs = design.find("EQUIPMENTS")
             for eq in eqs.findall("EQUIPMENT") if eqs is not None else []:
-                lines += _equipment_lines(eq, index, store)
+                lines += _equipment_lines(eq, index, store, resaved)
             misc = design.find("MISCPARTS")
             for m in misc.findall("MISCPART") if misc is not None else []:
                 rec = by_id.get(str(m.text_of("PARTID") or ""), {})
@@ -114,7 +164,7 @@ def _in_spec_order(sites: list[dict[str, Any]], spec_sites: list[dict[str, Any]]
     return sites
 
 
-def _equipment_lines(eq: Node, index: dict[str, Any], store: ModelStore) -> list[dict[str, Any]]:
+def _equipment_lines(eq: Node, index: dict[str, Any], store: ModelStore, resaved: bool = False) -> list[dict[str, Any]]:
     mult = _multiplier(eq)
     block = eq.find("EQPARTS")
     parts = block.findall("EQPART") if block is not None else []
@@ -125,6 +175,7 @@ def _equipment_lines(eq: Node, index: dict[str, Any], store: ModelStore) -> list
         parent = own.text_of("PRT_NUM") or ""
         lines.append({"sku": parent, "qty": mult, "parent": ""})
     children: list[dict[str, Any]] = []
+    stored_cords = materialized_cords(eq, index, store) if resaved and own is not None else {}
     for e in parts:
         if e is own:
             continue
@@ -132,7 +183,16 @@ def _equipment_lines(eq: Node, index: dict[str, Any], store: ModelStore) -> list
         qty = _int(e.text_of("PRT_QTY")) * mult
         if not sku or qty <= 0:
             continue
-        child = {"sku": sku, "qty": qty, "parent": parent}
+        child: dict[str, Any] = {"sku": sku, "qty": qty, "parent": parent}
+        if id(e) in stored_cords:
+            child.update({
+                "description": stored_cords[id(e)],
+                "unit_price": "incl.",
+                "price_list": "",
+                "included": True,
+                "included_power_cord": True,
+                "standalone": False,
+            })
         children.append(child)
     lines += children
     if own is not None and not _optic_or_passive(eq, parent, index):
