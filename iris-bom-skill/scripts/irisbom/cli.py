@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="iris_bom.py",
         description=(
-            "Build Iris-style BOM exports (and, on request, an .isf project) from your own local "
+            "Build an Iris .isf project and priced BOM exports from your own local "
             "Intangi Iris install. Unofficial; not affiliated with Intangi or HPE."
         ),
     )
@@ -50,7 +50,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--filter", default="", help="Only properties whose label matches this regex")
     s.add_argument("--family-sku", default="")
 
-    s = sub.add_parser("build", help="Write BOM exports (and an .isf with --isf)")
+    s = sub.add_parser("build", help="Write an .isf and, unless --no-exports, priced BOM exports")
     s.add_argument("--spec", required=True, help="BOM spec (.json or .csv)")
     s.add_argument("--client", default="", help="Client name (folder under --client-root)")
     s.add_argument("--client-root", default="", help="Folder holding one subfolder per client")

@@ -6,9 +6,9 @@
   <a href="https://cmdlab.tech/donate"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Donate"/></a>
 </p>
 
-Generate Intangi Iris style BOM exports, and on request an Iris project file
-(`.isf`), from a part list, using the Iris app and catalog installed on your
-own computer. The BOM can be written as xlsx, csv, or both, with list prices
+Generate an Intangi Iris project file (`.isf`), and priced BOM exports from
+it, from a part list, using the Iris app and catalog installed on your own
+computer. The BOM can be written as xlsx, csv, or both, with list prices
 filled in from a price list your Iris has already downloaded.
 
 Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
@@ -112,34 +112,58 @@ Run these commands from the skill folder. With a Grok Bot install, you can
 also ask Grok Bot in plain language, for example "Build an Iris BOM from
 this part list."
 
+The workflow is spec → lookup → build `.isf` → verify Form 470 (optional) → open in Iris and save → recheck → priced exports.
+
 ```bash
 python3 scripts/iris_bom.py lookup EX-SKU-1 AP-SKU-2        # check parts resolve
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output
+
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
+    --template ./iris-template.isf --no-exports
+
+python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>.isf
+
+python3 scripts/iris_bom.py recheck --spec spec.json --isf ./resaved.isf
+
 python3 scripts/iris_bom.py pricelists                      # price lists Iris has downloaded
+
 python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --price-list "USA Price List (USD)" --format both        # priced xlsx and csv
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --isf --template ~/iris-template.isf                     # .isf only on request
-python3 scripts/iris_bom.py inspect SKU --filter "select|cord|domain"
+    --resaved-isf ./resaved.isf --price-list "USA Price List (USD)" --format both
 ```
 
-See `SKILL.md` for the spec format, the template project, region options,
-and how failures are reported. `examples/example-spec.json` shows the shape
-with placeholder SKUs.
+See `SKILL.md` for the spec format, the template project, and command options.
+`examples/example-spec.json` shows the shape with placeholder SKUs.
 
-| Command | Does |
+### Command reference
+
+| Command | Purpose |
 |---|---|
-| `preflight` | Verifies the Iris app (macOS bundle id `com.intangi.iris`, or a Windows install) and its local catalog cache |
-| `index [--rebuild]` | Builds the private local index from your cache |
-| `lookup SKU...` | Shows whether each SKU is in your catalog and configurable |
-| `pricelists` | One JSON line per price list Iris names: id, name, currency, whether it is downloaded, when it was cached |
-| `inspect SKU` | Lists a product model's property labels and option texts |
-| `build` | Writes the BOM as xlsx (default), csv, or both (`--format`), the Juniper CSV (vendor juniper), and an `.isf` (`--isf`). `--price-list` fills Unit Price |
-| `decode` / `encode` / `roundtrip` | Low-level `.isf` utilities |
+| `preflight` | Check Iris and its local catalog |
+| `index [--rebuild]` | Build or refresh the private local catalog index |
+| `lookup SKU...` | Show how SKUs resolve in the local catalog |
+| `inspect SKU [--filter REGEX]` | List a product model's properties and options |
+| `build ... --template FILE --no-exports` | Write only the initial `.isf` |
+| `verify --spec FILE --isf FILE` | Compare an `.isf` with the Form 470 in the spec |
+| `recheck --spec FILE --isf FILE` | Compare an `.isf` saved in Iris with the spec |
+| `pricelists` | List price lists and whether each is downloaded |
+| `build ... --template FILE --price-list LIST` | Write a new `.isf` and its priced exports |
+| `build ... --resaved-isf FILE --price-list LIST` | Recheck a saved `.isf` and write its priced exports |
+| `decode FILE -o FILE` | Decompress an `.isf` to its XML payload |
+| `encode FILE --like FILE -o FILE` | Wrap an XML payload as an `.isf` |
+| `roundtrip FILE` | Check that decoding and encoding reproduce an `.isf` |
 
-Exit codes: 0 ok, 2 Iris not installed, 3 some `.isf` lines failed (no
-`.isf` written), 4 usage or template problem, 5 price list unknown, ambiguous,
-or not downloaded (nothing written).
+Every `build` also requires `--spec FILE`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | No price lists found, `inspect` could not resolve the SKU, or `roundtrip` found a difference |
+| 2 | Preflight failed |
+| 3 | The `.isf` could not be written, so the exports were refused |
+| 4 | Usage error, including a missing template or an unreadable `.isf` |
+| 5 | No price list for exports, a refused price list, or an unpriced line; no exports written |
+| 6 | Form 470 mismatch or a difference in a re-saved `.isf`; no exports written |
 
 ## Pricing
 
@@ -151,24 +175,25 @@ not downloaded is refused; open a quote that uses it in Iris first.
 - A priced line gets Unit Price and the list's name in Price List. The existing
   formulas (`=E*F`, `=G-G*H`) and the Quote Total stay. In the csv, Sub Total,
   Total, and Quote Total are numbers because a csv cannot hold formulas.
-- A line is **not priced**, never guessed, when the part is not in your
-  catalog, has no entry in the list, is listed at 0, or has a price that
-  depends on a core part or configuration (price those in Iris). Each one gets
-  a `Price Note` column entry (and a yellow Unit Price cell in the xlsx) and a
-  `warning:` line in the summary. Unit Price stays blank.
-- The Quote Total label says "(excludes N unpriced lines)" when any line was
-  left out of it.
-- A `unit_price` you put in the spec is kept as is.
+- Exports require 100% catalog pricing. If a part is not in your catalog, has
+  no entry in the list, is listed at 0, or has a price that depends on a core
+  part or configuration, the exports are refused (exit 5). The `.isf` remains,
+  and each unpriced line is reported with its reason.
+- Included lines and included power cords are shown as `incl.` at zero cost
+  and do not need a price.
+- A `unit_price` you put in the spec is ignored; exports use catalog prices only.
 - Prices are list prices before discount, in the list's currency. They come
   from the list as Iris cached it on the date the summary shows.
 - `--format csv` writes the same columns as the xlsx (Composite rows only).
-  The Juniper-format CSV is separate and unchanged.
+  The separate Juniper CSV adds `Description`, `Unit Price`, and `Total`
+  after its seven standard ordering columns. Whether Juniper's import accepts
+  these extra columns is unverified.
 
 ## What it reads and never reads
 
 Reads, from your Iris cache: `misc/prodlist_*.mod`, `part/part_*.mod`,
 `manu_*.mod`, `look_*.mod`, and `prod/prod*_*.mod`. Plus the template `.isf`
-you pass in. Only when you pass `--price-list` (or run `pricelists`), it also
+or re-saved `.isf` you pass in. Only when you pass `--price-list` (or run `pricelists`), it also
 reads `deploy/price_*.idx` and the one `deploy/plist<id>.mod` you chose.
 
 Never reads: `user.mod`, `deploy.mod`, any other file under `deploy/`, or
@@ -193,11 +218,11 @@ to also check specific SKUs resolve.
 
 - Unofficial tool. Not affiliated with, endorsed by, or supported by Intangi
   or HPE.
-- Budgetary only. Prices are blank unless you supply them or name a price
-  list, and then they are list prices, not a quote.
+- Budgetary only. Exports use list prices from the price list you name; they
+  are not a quote.
 - Price lists are subject to the terms of your Intangi Iris license and of
   the vendor that published the list (for example, HPE or Juniper), including
-  any confidentiality terms. Neither this tool nor CMDLAB grants you any
+  any confidentiality terms. This tool grants you no
   rights in those price lists. You are responsible for reviewing those terms
   before using or sharing priced output. Do not share the private index or
   priced files where those terms forbid it.

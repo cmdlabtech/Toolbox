@@ -1,24 +1,26 @@
 ---
 name: iris-bom
-description: Build Intangi Iris style BOM exports (normal xlsx or csv, optionally priced from the Iris price lists already downloaded on this computer, plus Juniper CSV) and, only when asked, an Iris project file (.isf) from a part list, using the Intangi Iris app and catalog installed on the user's own computer. Use when someone wants a BOM or Iris project generated for Iris. Requires a local Iris install; stops if Iris is not installed.
+description: Build an Iris file (.isf) and priced BOM exports from a part list using local Intangi Iris. Use for E-Rate or Form 470 checks, district or library BOMs, Iris files, and Juniper CSV. Requires local Iris.
 ---
 
 # iris-bom
 
-Generates Iris-style BOM files from a part list by reading the Intangi Iris
-catalog that is already installed on the user's own computer. The skill ships
-no catalog data. Every part id, product id, configurator property, option
-code, and country number is looked up at run time from the user's local Iris
-cache.
+Generates an Iris project file (`.isf`) and BOM exports from a part list by
+reading the Intangi Iris catalog installed on the user's own computer. The
+skill ships no catalog data. Every part id, product id, configurator
+property, option code, and country number is looked up at run time from the
+user's local Iris cache.
 
 Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
 
 ## When to use
 
 - The user asks for a BOM in Iris format, an Iris export, or a Juniper BOM CSV.
-- The user asks for an Iris project file (`.isf`) built from a part list.
+- The user asks to create, check, or export an Iris file (`.isf`).
+- The user needs an E-Rate BOM, or wants to check a BOM against a Form 470.
+- The user needs a BOM for a school district or a library.
 - The user wants list prices on the BOM. Every export needs `--price-list`
-  (Step 4), and every line other than an `incl.` line must have a catalog
+  (Step 8), and every line other than an `incl.` line must have a catalog
   price. Output is budgetary.
 
 ## Requirements
@@ -28,6 +30,16 @@ Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
   folder) and signed in at least once so its catalogs are downloaded.
 - Python 3.9 or newer with `openpyxl` (`python3 -m pip install --user openpyxl`).
 - No network access is used or needed.
+
+## Workflow
+
+spec → lookup → build `.isf` → verify Form 470 → open in Iris and save →
+recheck → priced exports
+
+Run commands from the skill folder. Form 470 verification is optional and
+applies when the BOM is for E-Rate. If the user wants priced exports before
+opening the project in Iris, the initial `build` in Step 4 can write them too,
+as long as a price list is given.
 
 ## Step 1: preflight (always first)
 
@@ -68,9 +80,10 @@ exactly; never invent SKUs.
 }
 ```
 
-Line fields: `sku`, `qty` (required); `description`, `parent` (SKU of the
-line it belongs under), `included`, `standalone`, `duration`
-(months) are optional. For `.isf` troubleshooting only: `model_option` (exact
+Line fields: `sku` and `qty` are required. Optional fields are `description`,
+`parent` (SKU of the line it belongs under), `category` (for the Form 470
+check), `included`, `standalone`, `duration` (months), and `placement`.
+For `.isf` troubleshooting: `model_option` (exact
 option text of the model picker in Iris), `family_sku` (a SKU from the same
 product family that Iris lists), `iris_sku` (the number Iris uses if the
 user's differs), `power_cord` (exact power cord option text).
@@ -85,9 +98,14 @@ supplies under each switch. If the child's total is not evenly divisible by
 the parent's quantity, the `.isf` is not written and the error names the line.
 
 CSV specs need a header row: `site, sku (or Part Number), qty, description,
-parent (or Parent SKU), unit_price, ...`.
+parent (or Parent SKU)`; the other line fields can be added as columns, except `category`, `included`, and `standalone` (use JSON for those).
 
-## Step 3: check the parts resolve (optional but recommended)
+For an E-Rate BOM, add the `form_470` object described in Step 5 at the top
+level of a JSON spec, using the Form 470 the user provides. Labor,
+installation, and other professional services cannot be placed in Iris. Keep
+them out of the spec lines and track them separately.
+
+## Step 3: look up the parts
 
 ```bash
 python3 scripts/iris_bom.py lookup SKU1 SKU2 ...
@@ -97,7 +115,127 @@ The first run builds a private index of the user's own catalog in
 `~/.iris-bom/` (override with `IRIS_BOM_HOME`). That index stays on the
 computer: never commit, upload, paste, or share it or its contents.
 
-## Step 3b: pricing (required for exports)
+Lookup is recommended. Use `inspect SKU --filter "select|cord|domain"` to see the option texts from the user's own model.
+
+## Step 4: build the .isf
+
+```bash
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
+    --template ./iris-template.isf --no-exports
+
+# Put files in an existing per-client folder layout (matches existing names)
+python3 scripts/iris_bom.py build --spec spec.json --template ./iris-template.isf \
+    --client "Client" --client-root ./Clients --no-exports
+```
+
+- The `.isf` is always written first. `--no-exports` writes only the `.isf`
+  and does not need a price list. To write priced exports in the same build,
+  replace `--no-exports` with `--price-list` (Step 8).
+- `--template` is required for the initial build. Without it the build exits 4
+  and writes no files. If the `.isf` cannot be written, the exports are refused.
+  The template is a project the user saved in their own Iris: a new project
+  with one site, one configurable device placed, and (if the BOM has loose
+  parts such as optics) one loose part. It should contain no customer details.
+  The generated file copies that template's settings and record layout and
+  zeroes account ids.
+- The build always uses the US regulatory domain and US power cords. Another
+  `--region`, or a non-US `region` in the spec, produces a warning and US is
+  used. The project country comes from Iris's own localization table; use
+  `--country "Name"` to name the country explicitly.
+- If a line can't be resolved exactly (missing part, no matching model
+  option, ambiguous power cord), that line is reported as an error and the
+  `.isf` is not written (exit code 3). Fix the spec (for example set
+  `model_option` or `power_cord`) or pass `--allow-partial` only if the user
+  accepts a partial file. Unresolved parts are never overridden by
+  `--allow-partial` (see [Placement](#placement)).
+- `--isf` is still accepted for compatibility, but it is no longer needed.
+- Existing files are never overwritten; a numbered copy is written instead.
+
+## Step 5: verify against the Form 470 (optional)
+
+For an E-Rate BOM, check the built `.isf` against the
+Form 470 before it is opened in Iris. Put the Form 470 number and its required items from the document the user provides in the spec:
+
+```json
+"form_470": {
+  "number": "<FORM-470-NUMBER>",
+  "requirements": [
+    {"category": "Switch", "qty": 2, "make_model": "<SWITCH-SKU>"},
+    {"category": "Wireless", "qty": 4, "make_model": "<AP-SKU> or equivalent",
+     "equivalents": ["<OTHER-AP-SKU>"]},
+    {"category": "Labor", "qty": 1, "make_model": "Installation", "labor": true}
+  ]
+}
+```
+
+Each requirement has `category`, `qty` (the total), and `make_model` (the part
+number). Add `or equivalent` to `make_model`, or set `"or_equivalent": true`, when the
+Form 470 allows an equivalent, and list the accepted equivalent part numbers in
+`equivalents`. Mark labor with `"labor": true`; a category or make/model that says
+labor, installation, or professional services is also treated as labor.
+
+```bash
+python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>.isf
+```
+
+Skip this step when the spec has no `form_470`. Always run `verify` after a
+`--no-exports` build of a Form 470 spec, because that build does not run the
+check itself. If there is a mismatch, fix the spec and rebuild.
+
+- `verify` reads the parts in the built `.isf`. Each requirement must match on
+  make/model (or a listed equivalent where the requirement allows one),
+  category, and quantity. The category is the line's `category` if the spec gives
+  one, otherwise the product type in the user's Iris catalog.
+- Only Form 470 items are allowed. A part in the `.isf` that no requirement asks
+  for is reported as an extra, such as a spare or an extra optic. Attached or
+  included parts do not count as extras: child parts under a device (power
+  supplies, fan trays, attached licenses), included power cords, and licenses
+  inside a separate license product. A child part still counts toward a
+  requirement that names it.
+- Labor cannot be placed in Iris, so a missing labor requirement is never a
+  mismatch.
+- The report lists every mismatch with the requirement or part and the reason.
+  `verify` exits with 0 when clean and 6 when it finds a mismatch.
+- A spec with no Form 470 requirements, or with an empty requirements list,
+  fails `verify` with a clear message. It never passes silently.
+- When the spec carries `form_470`, `build` runs the same check on the `.isf` it
+  builds before writing any export. If verify is not clean, the `.isf` is still
+  written, the exports are not, and the build exits with 6. If no `.isf` is
+  written, there is no `.isf` to check, so the export is refused. A spec without
+  `form_470` is not checked against a Form 470 and still exports when the
+  `.isf` is written and every line is priced.
+
+## Step 6: open in Iris and save
+
+Ask the user to open the generated `.isf` in Iris, save it under a new name,
+and check each device's model, regulatory domain, and power cords. Saving in
+Iris can rewrite quantities, drop parts, or change options.
+
+## Step 7: recheck the saved .isf
+
+```bash
+python3 scripts/iris_bom.py recheck --spec spec.json --isf ./resaved.isf
+```
+
+- `recheck` rebuilds the expected project from the spec without writing it and
+  compares sites, devices, quantities, child parts, licenses, power cords and
+  their quantities, and selected options. It does not change the re-saved file.
+  `--template` is optional; pass the original template to reuse the layout and
+  settings of the first build.
+- It exits with 0 when the files match and 6 when there is any difference. Every
+  difference is printed with the site, the device or part, and the expected and
+  found values. Tell the user each difference.
+- When the spec carries `form_470`, the re-saved file is also checked against
+  those requirements. A spec without `form_470` skips that check.
+- Dates, drawing positions, record order, and additional properties that Iris
+  fills in are ignored. Iris may also store an included power cord as a child
+  part. When that part is the same selected cord in the same quantity, it is
+  accepted and exported as an `incl.` line. A different cord or quantity is
+  reported as a difference.
+
+If there are differences, show them to the user and do not export until the saved file and the spec agree.
+
+## Step 8: write priced exports
 
 ```bash
 python3 scripts/iris_bom.py pricelists
@@ -109,71 +247,87 @@ cached). Ask the user which one if it is not obvious from the request. Only a
 tell them to open a quote that uses it in Iris, then retry. Do not look for
 prices anywhere else.
 
-## Step 4: build
-
 ```bash
-# Default: the .isf, plus the priced xlsx, plus the Juniper CSV when vendor is juniper
+# Export from the file saved in Iris, only if the recheck is clean
 python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --template ~/iris-template.isf --price-list "USA Price List (USD)"
+    --resaved-isf ./resaved.isf --price-list "USA Price List (USD)" --format both
 
-# Put files in an existing per-client folder layout (matches existing names)
-python3 scripts/iris_bom.py build --spec spec.json --template ~/iris-template.isf \
-    --price-list "USA Price List (USD)" --client "Client" --client-root "~/Clients"
-
-# Priced BOM as csv or both (csv has the same columns as the xlsx)
+# Or export directly from a new build
 python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --template ~/iris-template.isf --price-list "USA Price List (USD)" --format both
-
-# Only the .isf, with no exports and no price list
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --template ~/iris-template.isf --no-exports
+    --template ./iris-template.isf --price-list "USA Price List (USD)"
 ```
 
-- The `.isf` is the default output. `build` always writes it first, and the
-  exports are built only from that `.isf`, never straight from the spec. When
-  the spec carries `form_470`, the exports use the verified `.isf`. Lines keep
-  the spec's order, with each child under its parent and included lines under
-  their device. Lines that exist only in the `.isf`, such as included power
-  cords, go under their parent.
-- `--template` is required for every build. Without it the build exits 4 and
-  writes no files. If the `.isf` cannot be written, the exports are refused.
-- `--no-exports` writes only the `.isf` and does not need a price list.
-- `--isf` is still accepted, but it is no longer needed because the `.isf` is
-  always written.
-- `--format` is `xlsx` (default), `csv`, or `both`. The Juniper CSV is a
-  separate file, written for every priced Juniper BOM.
+- Exports are built only from the `.isf`, never straight from the spec.
+  `build --resaved-isf` first runs the same recheck as Step 7, including the
+  Form 470 check when `form_470` is present. If it fails, no exports are
+  written. If it passes, the output folder gets a copy of the re-saved `.isf`
+  and the exports are built from it. `--template` is optional with
+  `--resaved-isf`.
+- A direct `build` with a spec that carries `form_470` also verifies the `.isf`
+  before exporting. If verification is not clean, the `.isf` remains, no
+  exports are written, and the build exits 6.
+- Lines keep the spec's order, with each child under its parent. Lines that
+  exist only in the `.isf`, such as included power cords, go under their parent.
+- `--format` is `xlsx` (default), `csv`, or `both`. The CSV has the same columns
+  as the xlsx. The Juniper CSV is a separate file, written for every priced
+  Juniper BOM.
 - `--price-list` is required for exports. It takes a list id, its name, or a
   piece of the name that matches exactly one downloaded list. An unknown,
   ambiguous, or not-downloaded list exits 5 and writes nothing. Without
   `--price-list`, the `.isf` is still written, the exports are refused, and the
   build exits 5.
 - Exports need 100% catalog pricing. Pricing fills Unit Price and Price List
-  and keeps the formulas and Quote Total. If any line other than an `incl.`
-  line has no catalog price (no entry in the list, listed at 0, or a price
-  that depends on a core part or configuration), the exports are refused
-  (exit 5) and each unpriced line is printed as
+  with list prices before discount and keeps the formulas and Quote Total. If
+  any line other than an `incl.` line has no catalog price (no entry in the
+  list, listed at 0, or a price that depends on a core part or configuration),
+  the exports are refused (exit 5) and each unpriced line is printed as
   `error: unpriced line: <SKU> qty <N>: <reason>`. The `.isf` is still written.
   No export is written with a blank price. Never type in a price for those
-  lines. A `unit_price` in the spec is ignored; exports use catalog prices
-  only. Lines marked `included` and included power cords are `incl.` and do not
-  need a price.
-- `--template` is a project the user saved in their own Iris: a new project
-  with one site, one configurable device placed, and (if the BOM has loose
-  parts such as optics) one loose part. No customer details. The generated
-  file copies that template's settings and record layout and zeroes account
-  ids.
-- `--region` (default `US`) sets the AP regulatory domain option and the
-  power cord option by text, and the project country from Iris's own
-  localization table. Use `--country "Name"` if the region code isn't known.
-- If a line can't be resolved exactly (missing part, no matching model
-  option, ambiguous power cord), that line is reported as an error and the
-  `.isf` is not written (exit code 3). Fix the spec (for example set
-  `model_option` or `power_cord`) or pass `--allow-partial` only if the user
-  accepts a partial file. Use `inspect SKU --filter "select|cord|domain"` to
-  see the option texts from the user's own model.
-- Existing files are never overwritten; a numbered copy is written instead.
+  lines. A `unit_price` in the spec is ignored. Lines marked `included` and
+  included power cords are `incl.` and do not need a price.
 
-## Picker-first placement
+## Step 9: report back
+
+Tell the user which files were written and repeat any `note:`, `warning:`,
+and `error:` lines. With pricing, say which price list and date it came from,
+that the figures are list prices before discount, and name every SKU that was
+not priced with its reason.
+
+## Command reference
+
+| Command | Purpose |
+|---|---|
+| `preflight` | Check Iris and its local catalog |
+| `index [--rebuild]` | Build or refresh the private local catalog index |
+| `lookup SKU...` | Show how SKUs resolve in the local catalog |
+| `inspect SKU [--filter REGEX]` | List a product model's properties and options |
+| `build ... --template FILE --no-exports` | Write only the initial `.isf` |
+| `verify --spec FILE --isf FILE` | Compare an `.isf` with the Form 470 in the spec |
+| `recheck --spec FILE --isf FILE` | Compare an `.isf` saved in Iris with the spec |
+| `pricelists` | List price lists and whether each is downloaded |
+| `build ... --template FILE --price-list LIST` | Write a new `.isf` and its priced exports |
+| `build ... --resaved-isf FILE --price-list LIST` | Recheck a saved `.isf` and write its priced exports |
+| `decode FILE -o FILE` | Decompress an `.isf` to its XML payload |
+| `encode FILE --like FILE -o FILE` | Wrap an XML payload as an `.isf` |
+| `roundtrip FILE` | Check that decoding and encoding reproduce an `.isf` |
+
+Every `build` also requires `--spec FILE`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | No price lists found, `inspect` could not resolve the SKU, or `roundtrip` found a difference |
+| 2 | Preflight failed |
+| 3 | The `.isf` could not be written, so the exports were refused |
+| 4 | Usage error, including a missing template or an unreadable `.isf` |
+| 5 | No price list for exports, a refused price list, or an unpriced line; no exports written |
+| 6 | Form 470 mismatch or a difference in a re-saved `.isf`; no exports written |
+
+## Placement
+
+### Picker-first placement
 
 When an `.isf` is built, every spec line is resolved through Iris products
 and their product selection pickers before it can become a loose part under
@@ -193,7 +347,7 @@ A line that matches at step 3 or 4 keeps its own SKU on the device and in
 the `.xlsx`, `.csv`, and Juniper CSV exports. No separate hardware line is
 added.
 
-Step 4 has these safety rules:
+Check 4 has these safety rules:
 
 - Only the exact option text matches (or `B-` plus the option text). Part
   numbers mentioned inside option descriptions are not used.
@@ -212,14 +366,14 @@ fails before writing the `.isf` (exit code 3), including for SRX SKUs.
 part, the checks and pickers tried, and the closest candidates from the
 user's catalog, if any. Stop and ask the user how to resolve each part. Do
 not choose a candidate or set a loose-part placement without the user's
-answer. BOM exports follow the existing behavior and are still written.
+answer. No exports are written either.
 
 Only when the user explicitly wants a specific part as a loose part, set
 `"placement": "misc"` on that line (in CSV, set the `placement` column to
 `misc`). This applies to that top-level line only and places it under
 Miscellaneous Parts. There is no global setting for this.
 
-**Standalone licenses**
+### Standalone licenses
 
 Before normal placement, every standalone license or subscription line goes
 into the separate license product in the user's Iris catalog on the same site.
@@ -263,40 +417,7 @@ model keep their normal placement.
 Optics, cables, power cords, mounts, and support SKUs are normally loose
 parts and are still placed under Miscellaneous Parts without a warning.
 
-Labor, installation, and other professional services cannot be placed in
-Iris. Keep them out of the spec and track them separately. The spec has no
-labor marker.
-
-## Included power cords in exports
-
-The `.xlsx`, `.csv`, and Juniper CSV exports list the included power cords
-under each device. The cord is the same one selected for that device in the
-`.isf`: an explicit `power_cord` on the device line, or the cord chosen by the
-device's Iris model and its cord rules. The part number is the one the Iris
-model assigns to that cord option. If the model assigns none, the part number
-is left blank and the description still names the selected cord.
-
-The quantity is the number of cords written in the `.isf` for the device,
-multiplied by the number of devices. Each power supply gets its own cord; a
-device with no listed power supplies gets one cord. Unit Price is `incl.`, and Sub Total and Total are zero. These lines
-are not looked up in a price list, are not reported as unpriced, and do not
-count toward or against catalog pricing coverage. A line that actually needs
-a price is still reported as unpriced.
-
-Only configurable devices whose Iris model has a Power Cord Selection picker
-get these lines. Optics, transceivers, DAC cables, and other loose accessories
-never get a cord line. If the spec already lists the same cord under the
-device, no duplicate is added. If no cord can be chosen, the build stops and
-writes neither the `.isf` nor the exports; set `power_cord` on the device.
-These generated lines change only the exports, not the spec or the `.isf`.
-
-The Juniper CSV keeps its seven standard ordering columns and always adds
-`Description`, `Unit Price`, and `Total` after them. Every priced line shows its
-catalog unit price and total (unit price times quantity, list price before
-discount), and included power cords show `incl.` and `0.00`. Whether Juniper's
-import accepts these extra columns is unverified.
-
-## Juniper SRX firewalls and pre-configured bundles
+### Juniper SRX firewalls and pre-configured bundles
 
 Juniper SRX firewalls are configurable products in Iris (for example
 `SRX1600-AC` or `SRX4300-AC`). Their `B-SRX*` orderable bundles, such as
@@ -313,7 +434,7 @@ device, not as a loose part:
 - `Select Model` is set to the hardware (for example `SRX1600-AC`).
 - `Pre-Configured Bundles` is set to the bundle option (for example
   `SRX1600-AC-EPRO3`).
-- Power cords are set for the region, as on other devices.
+- Power cords are US cords, as on other devices.
 
 The `.xlsx`, `.csv`, and Juniper CSV exports keep the bundle SKU from the
 spec, with its quantity, duration, and list price. No separate bare-chassis
@@ -342,112 +463,39 @@ Spec example:
 To see how a bundle resolves, run `lookup B-SRX1600-AC-EPRO3`. To see the
 picker options, run `inspect SRX1600-AC --filter "select|bundle|cord"`.
 
-## Step 4b: verify against the Form 470
+## Included power cords and Juniper CSV
 
-Between building the `.isf` and exporting, check the built `.isf` against the
-Form 470. Put the Form 470 number and its required items in the spec:
+The `.xlsx`, `.csv`, and Juniper CSV exports list the included power cords
+under each device. The cord is the same one selected for that device in the
+`.isf`: an explicit `power_cord` on the device line, or the cord chosen by the
+device's Iris model and its cord rules. The part number is the one the Iris
+model assigns to that cord option. If the model assigns none, the part number
+is left blank and the description still names the selected cord.
 
-```json
-"form_470": {
-  "number": "<FORM-470-NUMBER>",
-  "requirements": [
-    {"category": "Switch", "qty": 2, "make_model": "<SWITCH-SKU>"},
-    {"category": "Wireless", "qty": 4, "make_model": "<AP-SKU> or equivalent",
-     "equivalents": ["<OTHER-AP-SKU>"]},
-    {"category": "Labor", "qty": 1, "make_model": "Installation", "labor": true}
-  ]
-}
-```
+The quantity is the number of cords written in the `.isf` for the device,
+multiplied by the number of devices. Each power supply gets its own cord; a
+device with no listed power supplies gets one cord. Unit Price is `incl.`, and Sub Total and Total are zero. These lines
+are not looked up in a price list, are not reported as unpriced, and do not
+count toward or against catalog pricing coverage. A line that actually needs
+a price is still reported as unpriced.
 
-Each requirement has `category`, `qty` (the total), and `make_model` (the part
-number). Add `or equivalent` to `make_model`, or set `"or_equivalent": true`, when the
-Form 470 allows an equivalent, and list the accepted equivalent part numbers in
-`equivalents`. Mark labor with `"labor": true`; a category or make/model that says
-labor, installation, or professional services is also treated as labor.
+Only configurable devices whose Iris model has a Power Cord Selection picker
+get these lines. Optics, transceivers, DAC cables, and other loose accessories
+never get a cord line. If the spec already lists the same cord under the
+device, no duplicate is added. If no cord can be chosen, the build stops and
+writes neither the `.isf` nor the exports; set `power_cord` on the device.
+These generated lines change only the exports, not the spec or the `.isf`.
 
-```bash
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --template ~/iris-template.isf --price-list "USA Price List (USD)"
-python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>.isf
-```
-
-- `verify` reads the parts in the built `.isf`. Each requirement must match on
-  make/model (or a listed equivalent where the requirement allows one),
-  category, and quantity. The category is the line's `category` if the spec gives
-  one, otherwise the product type in your Iris catalog.
-- Only Form 470 items are allowed. A part in the `.isf` that no requirement asks
-  for is reported as an extra, such as a spare or an extra optic. Attached or
-  included parts do not count as extras: child parts under a device (power
-  supplies, fan trays, attached licenses), included power cords, and licenses
-  inside a separate license product. A child part still counts toward a
-  requirement that names it.
-- Labor cannot be placed in Iris, so a missing labor requirement is never a
-  mismatch.
-- The report lists every mismatch with the requirement or part and the reason.
-  `verify` exits with 0 when clean and 6 when it finds a mismatch.
-- A spec with no Form 470 requirements, or with an empty requirements list,
-  fails `verify` with a clear message. It never passes silently.
-- When the spec carries `form_470`, `build` runs the same check on the `.isf` it
-  builds before writing any export. If verify is not clean, the `.isf` is still
-  written, the exports are not, and the build exits with 6. If no `.isf` is
-  written, there is no `.isf` to check, so the export is refused. A spec without
-  `form_470` is not checked against a Form 470 and still exports when the
-  `.isf` is written and every line is priced.
-
-## Step 4c: recheck an .isf saved again in Iris
-
-Opening the generated .isf in Iris and saving it can rewrite quantities, drop
-parts, or change options. Recheck the saved file before using it:
-
-```bash
-python3 scripts/iris_bom.py recheck --spec spec.json --isf ./resaved.isf
-
-# Export from that re-saved file, only if the recheck is clean
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --resaved-isf ./resaved.isf --price-list "USA Price List (USD)" --format both
-```
-
-- `recheck` rebuilds the expected project from the spec without writing it and
-  compares sites, devices, quantities, child parts, licenses, power cords and
-  their quantities, and selected options. It does not change the re-saved file.
-  `--template` is optional; pass the original template to reuse the layout and
-  settings of the first build.
-- It exits with 0 when the files match and 6 when there is any difference. Every
-  difference is printed with the site, the device or part, and the expected and
-  found values. Tell the user each difference.
-- When the spec carries `form_470`, the re-saved file is also checked against
-  those requirements. A spec without `form_470` skips that check.
-- Dates, drawing positions, record order, and additional properties that Iris
-  fills in are ignored. Iris may also store an included power cord as a child
-  part. When that part is the same selected cord in the same quantity, it is
-  accepted and exported as an `incl.` line. A different cord or quantity is
-  reported as a difference.
-- `build --resaved-isf` runs the same recheck first. If it fails, no exports
-  are written. If it passes, the output folder gets a copy of the re-saved
-  .isf and the exports are built from it, with the same catalog pricing rules.
-
-## Exit codes
-
-- 0: success.
-- 2: preflight failed.
-- 3: the `.isf` could not be written, so the exports were refused.
-- 4: usage error, including a missing `--template` or an unreadable re-saved file.
-- 5: pricing problem: no price list for exports, a refused price list, or an
-  unpriced line.
-- 6: Form 470 verify found a mismatch, or a re-saved .isf differs from the build, so the exports were refused.
-
-## Step 5: report back
-
-Tell the user which files were written and repeat any `note:`, `warning:`,
-and `error:` lines. With pricing, say which price list and date it came from,
-that the figures are list prices before discount, and name every SKU that was
-not priced with its reason. For an `.isf`, ask them to open it in Iris, save it under a new name,
-and check each device's model, regulatory domain, and power cords. After they save it, run `recheck` on the saved file (Step 4c).
+The Juniper CSV keeps its seven standard ordering columns and always adds
+`Description`, `Unit Price`, and `Total` after them. Every priced line shows its
+catalog unit price and total (unit price times quantity, list price before
+discount), and included power cords show `incl.` and `0.00`. Whether Juniper's
+import accepts these extra columns is unverified.
 
 ## Limits and disclaimers
 
 - Unofficial tool. Not affiliated with, endorsed by, or supported by Intangi
-  or HPE. The `.isf` layout was inferred from files the author's own Iris
-  saved; Intangi has not published it and may change it.
+  or HPE. The `.isf` layout was inferred from files saved by Iris; Intangi has not published it and may change it.
 - Generated projects are simplified: they set quantities, model pickers,
   regulatory domain, and power cords, but not the full configurator sheet,
   ports, or add-ons. Iris may fill the rest when the file is opened.
@@ -457,7 +505,7 @@ and check each device's model, regulatory domain, and power cords. After they sa
   (`systems/`), and never contacts Intangi or any other server.
 - Prices are subject to the terms of the user's Intangi Iris license and of
   the vendor that published the list (for example, HPE or Juniper), including
-  any confidentiality terms. Neither this tool nor CMDLAB grants any rights
+  any confidentiality terms. This tool grants no rights
   in those price lists. Tell the user to review those terms before using or
   sharing priced output. Never paste prices into chat beyond what the user
   asked to see, and never commit priced output or a price list to a

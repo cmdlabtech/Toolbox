@@ -2,7 +2,7 @@
 
 JSON:
   {"project": "...", "client": "...", "vendor": "juniper|aruba|hpe|fortinet|...",
-   "region": "US", "price_list": "optional text for the Price List column",
+   "region": "US",
    "sites": [{"name": "Site 1", "lines": [
        {"sku": "...", "qty": 2, "description": "...", "parent": "",
         "unit_price": 0, "model_option": "", "family_sku": "", "iris_sku": "",
