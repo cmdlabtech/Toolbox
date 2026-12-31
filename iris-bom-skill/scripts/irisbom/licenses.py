@@ -1,4 +1,4 @@
-"""Group standalone license lines under the device whose Iris model accepts them."""
+"""Place standalone license lines in the Iris catalog's separate license products."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import html
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from . import catalog, modfile
 from .models import ModelStore
@@ -186,6 +186,148 @@ class LicenseCatalog:
         return list(found.values())
 
 
+DEDICATED_LABEL = re.compile(r"\b(?:licen[cs]es|subscriptions)\b", re.I)
+DYNAMIC_ASSIGN = re.compile(r'PROP([0-9]+)(?:[.]OPT[0-9]+)?[.]PARTID[$]=[$]PARTID[(]([^)]*)[)]')
+DYNAMIC_PART = re.compile(r'\s*(?:"([^"]*)"|[$]PROP([0-9]+)[.]TOK[$])\s*')
+
+
+def dedicated_license_product(product: dict[str, Any]) -> bool:
+    """A catalog product that exists to collect licenses or subscriptions."""
+    kind = str(product.get("typelabel") or "").strip().casefold()
+    label = html.unescape(str(product.get("label") or ""))
+    return kind in ("software", "services") and bool(DEDICATED_LABEL.search(label))
+
+
+def _vendor(name: str) -> str:
+    value = (name or "").strip().casefold()
+    if value in ("hewlett packard enterprise", "hewlett packard", "hpe", "hp", "aruba", "aruba networks",
+                 "hpe aruba networking", "hpe networking"):
+        return "hpe aruba"
+    if value in ("juniper", "juniper networks", "mist"):
+        return "juniper"
+    return value
+
+
+def _dynamic_pattern(expression: str, tokens: dict[str, list[str]]):
+    """Compile a model rule that builds a part number from picker option tokens."""
+    parts: list[str] = []
+    pos = 0
+    expression = expression.strip()
+    dynamic = False
+    while pos < len(expression):
+        m = DYNAMIC_PART.match(expression, pos)
+        if not m or m.end() == pos:
+            return None
+        if m.group(1) is not None:
+            parts.append(re.escape(_norm(m.group(1))))
+        else:
+            dynamic = True
+            values = tokens.get(m.group(2) or "", [])
+            if not values:
+                return None
+            parts.append("(?:" + "|".join(re.escape(v) for v in sorted(set(values), key=len, reverse=True)) + ")")
+        pos = m.end()
+        if pos < len(expression):
+            if expression[pos] != "+":
+                return None
+            pos += 1
+            if pos == len(expression):
+                return None
+    if not dynamic or not parts:
+        return None
+    return re.compile("".join(parts))
+
+
+class LicenseProducts:
+    def __init__(self, reader: LicenseCatalog):
+        self.reader = reader
+        self.products: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for p in reader.index.get("products", {}).values():
+            pid = str(p["productid"])
+            if pid not in seen and dedicated_license_product(p):
+                seen.add(pid)
+                self.products.append(p)
+        self._extra: dict[Path, list[tuple[str, str, Any]]] = {}
+
+    def _extra_rules(self, path: Optional[Path]) -> list[tuple[str, str, Any]]:
+        if path is None:
+            return []
+        if path in self._extra:
+            return self._extra[path]
+        result: list[tuple[str, str, Any]] = []
+        self._extra[path] = result
+        try:
+            _, body = modfile.read_mod(path)
+        except (OSError, ValueError):
+            return result
+        match = re.search(r"<PROPERTIES>(.*)</PROPERTIES>", body, re.S)
+        section = match.group(1) if match else body
+        tokens: dict[str, list[str]] = {}
+        labels: dict[str, str] = {}
+        for block in modfile.iter_blocks(section, "PROPERTY"):
+            top = re.sub(r"<OPTIONS>.*?</OPTIONS>", "", block, flags=re.S)
+            pid = modfile.field(top, "PROPERTYID")
+            label = modfile.field(top, "LABEL").strip()
+            if not pid or _device_selector(label):
+                continue
+            labels[pid] = label
+            partid = modfile.field(top, "PARTID").strip()
+            if partid and partid != "0":
+                result.append(("id", partid, label))
+            values = [
+                _norm(modfile.field(opt, "TOKEN"))
+                for opt in modfile.iter_blocks(block, "OPTION")
+                if modfile.field(opt, "TOKEN").strip()
+            ]
+            if values:
+                tokens[pid] = values
+        for effect in modfile.iter_blocks(body, "EFFECT"):
+            for pid, expression in DYNAMIC_ASSIGN.findall(html.unescape(effect)):
+                if pid not in labels:
+                    continue
+                pattern = _dynamic_pattern(expression, tokens)
+                if pattern is not None:
+                    result.append(("pattern", labels[pid], pattern))
+        return result
+
+    def accepting(self, product: dict[str, Any], sku: str) -> list[str]:
+        part = catalog.part(self.reader.index, sku)
+        if not part:
+            return []
+        reader = self.reader
+        pid = str(product["productid"])
+        ver = str(product.get("modelver") or "1")
+        vendor = _vendor(reader.index.get("manufacturers", {}).get(str(part.get("manufacturer_id") or ""), ""))
+        product_vendor = _vendor(str(product.get("manufacturer") or ""))
+        if vendor and product_vendor and vendor != product_vendor:
+            return []
+        found = list(reader.accepting(pid, ver, sku))
+        keys = [(pid, ver)] + list(reader._read(pid, ver).submodels)
+        for key in keys:
+            for kind, value, detail in self._extra_rules(reader.store.model_path(*key)):
+                matched = (kind == "id" and value == str(part["partid"])) or (
+                    kind == "pattern" and detail.fullmatch(_norm(sku))
+                )
+                if matched:
+                    label = (detail if kind == "id" else value) or "license model"
+                    if label not in found:
+                        found.append(label)
+        return found
+
+    def candidates(self, sku: str) -> list[tuple[dict[str, Any], list[str]]]:
+        found = []
+        for product in self.products:
+            pickers = self.accepting(product, sku)
+            if pickers:
+                found.append((product, pickers))
+        return found
+
+
+def describe_product(product: dict[str, Any]) -> str:
+    return f"{product.get('label') or product['sku']} ({product['sku']})"
+
+
 def group_standalone_licenses(
     roots: list[dict[str, Any]],
     index: dict[str, Any],
@@ -197,7 +339,7 @@ def group_standalone_licenses(
 ) -> list[dict[str, Any]]:
     standalone = []
     devices = []
-    for position, rec in enumerate(roots, 1):
+    for rec in roots:
         if rec["qty"] == 0:
             continue
         sku = rec.get("iris_sku") or rec["sku"]
@@ -207,8 +349,11 @@ def group_standalone_licenses(
             index, sku, family_sku=rec.get("family_sku") or "", region=region
         )
         if product is not None:
-            devices.append((position, rec, product))
+            devices.append((rec, product))
         elif not (rec.get("parent") or "").strip() and not rec.get("family_sku"):
+            # Included licenses belong to a device or bundle, not to a separate order.
+            if rec.get("included") or str(rec.get("unit_price") or "").strip().lower() == "incl.":
+                continue
             standalone.append(rec)
 
     if not standalone:
@@ -218,61 +363,100 @@ def group_standalone_licenses(
     if reader is None or reader.index is not index:
         reader = LicenseCatalog(index, store)
         store._license_catalog = reader
+    license_products = getattr(reader, "_license_products", None)
+    if license_products is None:
+        license_products = LicenseProducts(reader)
+        reader._license_products = license_products
 
     removed: set[int] = set()
+    replacements: dict[int, dict[str, Any]] = {}
+    containers: dict[str, dict[str, Any]] = {}
+    ask = (
+        ' Stop and ask the user which license product or device should hold it, and set "parent" on the license line, '
+        'or set "placement": "misc" on the line to keep it under Miscellaneous Parts.'
+    )
+
     for rec in standalone:
         sku = rec["sku"]
         iris_sku = rec.get("iris_sku") or sku
         part = catalog.part(index, iris_sku) or {}
-        owners = []
-        for _, device, product in devices:
-            pickers = reader.accepting(str(product["productid"]), str(product.get("modelver") or "1"), iris_sku)
-            if pickers:
-                owners.append((device, pickers))
-
-        if not owners:
-            elsewhere = reader.catalog_candidates(iris_sku)
-            if not catalog_license(part) and not elsewhere:
-                continue
-            candidates = "; ".join(elsewhere[:10]) if elsewhere else "none found in your Iris catalog"
-            if len(elsewhere) > 10:
-                candidates += f"; and {len(elsewhere) - 10} more"
-            grouping_errors.append(
-                f"{prefix}license {sku} has no parent and no device on this site accepts it in a license picker. "
-                f"Catalog products that accept it: {candidates}. "
-                'Stop and ask the user: add a matching device, set "parent" on the line, '
-                'or set "placement": "misc" on the line to keep it under Miscellaneous Parts.'
+        candidates = license_products.candidates(iris_sku)
+        if not candidates and not catalog_license(part):
+            identified = any(
+                reader.accepting(str(product["productid"]), str(product.get("modelver") or "1"), iris_sku)
+                for _, product in devices
             )
-            removed.add(id(rec))
-            continue
+            if not identified and not reader.catalog_candidates(iris_sku):
+                continue
 
         removed.add(id(rec))
-        if len(owners) > 1:
-            candidates = []
-            for device, pickers in owners:
-                line_no = next((i for i, r in enumerate(roots, 1) if r is device), 0)
-                candidates.append(
-                    f"{device['sku']} (quantity {device['qty']}, top-level line {line_no}; {', '.join(pickers)})"
-                )
+        if not candidates:
             grouping_errors.append(
-                f"{prefix}license {sku} has no parent and {len(owners)} devices on this site could own it. "
-                f"Candidates: {'; '.join(candidates)}. "
-                'Stop and ask the user which device should own it, and set "parent" on the license line '
-                '(split the license into several lines if it belongs to more than one device), '
-                'or set "placement": "misc" on the line to keep it under Miscellaneous Parts.'
+                f"{prefix}license {sku} has no parent and no separate license product in your Iris catalog accepts it."
+                + ask
+            )
+            continue
+        if len(candidates) > 1:
+            listing = "; ".join(
+                f"{describe_product(product)} through {', '.join(pickers)}"
+                for product, pickers in candidates
+            )
+            grouping_errors.append(
+                f"{prefix}license {sku} has no parent and {len(candidates)} separate license products could hold it. "
+                f"Candidates: {listing}." + ask
             )
             continue
 
-        device, pickers = owners[0]
+        product, pickers = candidates[0]
+        pid = str(product["productid"])
+        name = describe_product(product)
         if rec["children"]:
             grouping_errors.append(
-                f"{prefix}license {sku} could be grouped under {device['sku']}, but it has child lines of its own. "
+                f"{prefix}license {sku} could be placed in {name}, but it has child lines of its own. "
                 "Stop and ask the user how to place it."
             )
             continue
-        device["children"].append(rec)
-        notes.append(
-            f"{prefix}license {sku} grouped under {device['sku']} "
-            f"through {', '.join(pickers)}"
-        )
-    return [r for r in roots if id(r) not in removed]
+
+        container = containers.get(pid)
+        if container is None:
+            existing = [device for device, p in devices if str(p["productid"]) == pid]
+            if len(existing) > 1:
+                listing = "; ".join(
+                    f"{device['sku']} (quantity {device['qty']}, top-level line "
+                    f"{next(i for i, r in enumerate(roots, 1) if r is device)})"
+                    for device in existing
+                )
+                grouping_errors.append(
+                    f"{prefix}license {sku} has no parent and this site lists {name} {len(existing)} times. "
+                    f"Candidates: {listing}." + ask
+                )
+                continue
+            if existing:
+                container = existing[0]
+            else:
+                product_sku = str(product["sku"])
+                if not catalog.part(index, product_sku):
+                    grouping_errors.append(
+                        f"{prefix}license {sku}: license product {name} is not in your Iris part catalog." + ask
+                    )
+                    continue
+                container = {
+                    "sku": product_sku,
+                    "qty": 1,
+                    "children": [],
+                    "parent": "",
+                    "license_container": True,
+                }
+                replacements[id(rec)] = container
+            containers[pid] = container
+
+        container["children"].append(rec)
+        notes.append(f"{prefix}license {sku} placed in separate license product {name} through {', '.join(pickers)}")
+
+    result = []
+    for rec in roots:
+        if id(rec) in replacements:
+            result.append(replacements[id(rec)])
+        if id(rec) not in removed:
+            result.append(rec)
+    return result
