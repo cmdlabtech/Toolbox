@@ -320,6 +320,56 @@ Spec example:
 To see how a bundle resolves, run `lookup B-SRX1600-AC-EPRO3`. To see the
 picker options, run `inspect SRX1600-AC --filter "select|bundle|cord"`.
 
+## Step 4b: verify against the Form 470
+
+Between building the `.isf` and exporting, check the built `.isf` against the
+Form 470. Put the Form 470 number and its required items in the spec:
+
+```json
+"form_470": {
+  "number": "<FORM-470-NUMBER>",
+  "requirements": [
+    {"category": "Switch", "qty": 2, "make_model": "<SWITCH-SKU>"},
+    {"category": "Wireless", "qty": 4, "make_model": "<AP-SKU> or equivalent",
+     "equivalents": ["<OTHER-AP-SKU>"]},
+    {"category": "Labor", "qty": 1, "make_model": "Installation", "labor": true}
+  ]
+}
+```
+
+Each requirement has `category`, `qty` (the total), and `make_model` (the part
+number). Add `or equivalent` to `make_model`, or set `"or_equivalent": true`, when the
+Form 470 allows an equivalent, and list the accepted equivalent part numbers in
+`equivalents`. Mark labor with `"labor": true`; a category or make/model that says
+labor, installation, or professional services is also treated as labor.
+
+```bash
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --isf --template ~/iris-template.isf
+python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>.isf
+```
+
+- `verify` reads the parts in the built `.isf`. Each requirement must match on
+  make/model (or a listed equivalent where the requirement allows one),
+  category, and quantity. The category is the line's `category` if the spec gives
+  one, otherwise the product type in your Iris catalog.
+- Only Form 470 items are allowed. A part in the `.isf` that no requirement asks
+  for is reported as an extra, such as a spare or an extra optic. Attached or
+  included parts do not count as extras: child parts under a device (power
+  supplies, fan trays, attached licenses), included power cords, and licenses
+  inside a separate license product. A child part still counts toward a
+  requirement that names it.
+- Labor cannot be placed in Iris, so a missing labor requirement is never a
+  mismatch.
+- The report lists every mismatch with the requirement or part and the reason.
+  `verify` exits with 0 when clean and 6 when it finds a mismatch.
+- A spec with no Form 470 requirements, or with an empty requirements list,
+  fails `verify` with a clear message. It never passes silently.
+- When the spec carries `form_470`, `build` runs the same check on the `.isf` it
+  builds before writing any export. If verify is not clean, the `.isf` is still
+  written, the exports are not, and the build exits with 6. Without `--isf` there
+  is no built `.isf` to check, so the export is refused. A spec without
+  `form_470` builds and exports as before.
+
 ## Step 5: report back
 
 Tell the user which files were written and repeat any `note:`, `warning:`,
