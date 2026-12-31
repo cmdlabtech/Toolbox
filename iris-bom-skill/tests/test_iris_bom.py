@@ -170,16 +170,17 @@ class BuildTests(Base):
     def build(self, spec, *extra, template_kw=None):
         args, paths = self.fake()
         template = fixtures.make_template(self.dir / "template.isf", **(template_kw or {}))
+        fixtures.add_full_price_list(paths["cache"])
         out = self.dir / "out"
         code, stdout, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(spec)), "--out", str(out),
-                                       "--template", str(template), *extra)
+                                       "--template", str(template), "--price-list", fixtures.FULL_PRICE_LIST, *extra)
         return code, stdout, stderr, out
 
-    def test_default_build_is_exports_only(self):
+    def test_default_build_writes_the_isf_and_the_exports(self):
         code, stdout, stderr, out = self.build(LAB_SPEC)
         self.assertEqual(code, 0, stderr)
         files = sorted(p.name for p in (out / "Fake Client").iterdir())
-        self.assertEqual(files, ["Fake-Lab-bom.xlsx", "Fake-Lab-juniper-bom.csv"])
+        self.assertEqual(files, ["Fake-Lab-bom.xlsx", "Fake-Lab-juniper-bom.csv", "Fake-Lab.isf"])
         csv_text = (out / "Fake Client" / "Fake-Lab-juniper-bom.csv").read_text()
         self.assertIn("FAKE-SUB-3Y,4,36,FAKEAP7-US", csv_text)
         self.assertIn("FAKE-DAC-1M,2,,,,YES", csv_text)
@@ -195,7 +196,7 @@ class BuildTests(Base):
         spec = dict(LAB_SPEC, vendor="fakevendor")
         code, _, stderr, out = self.build(spec)
         self.assertEqual(code, 0, stderr)
-        self.assertEqual([p.suffix for p in (out / "Fake Client").iterdir()], [".xlsx"])
+        self.assertEqual(sorted(p.suffix for p in (out / "Fake Client").iterdir()), [".isf", ".xlsx"])
 
     def test_isf_uses_runtime_lookups(self):
         code, stdout, stderr, out = self.build(LAB_SPEC, "--isf")
@@ -265,7 +266,10 @@ class BuildTests(Base):
         self.assertEqual(code, cli.EXIT_ISF_ERRORS)
         self.assertIn("FAKE-SW-48Z: no option", stderr)
         self.assertFalse((out / "P.isf").exists())
-        self.assertTrue((out / "P-bom.xlsx").exists())
+        # Exports are built from the .isf, so none are written when the .isf fails.
+        self.assertIn("export refused: exports are built from the .isf, and no .isf was written", stderr)
+        self.assertFalse((out / "P-bom.xlsx").exists())
+        self.assertEqual([p.name for p in out.iterdir()] if out.exists() else [], [])
         code, _, stderr, out2 = self.build(spec, "--isf", "--allow-partial")
         self.assertEqual(code, 0, stderr)
         self.assertTrue(list(out.glob("P*.isf")))
@@ -290,7 +294,8 @@ class BuildTests(Base):
         code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(LAB_SPEC)),
                                   "--out", str(self.dir / "o"), "--isf")
         self.assertEqual(code, cli.EXIT_USAGE)
-        self.assertIn("--isf needs --template", stderr)
+        self.assertIn("--template is required", stderr)
+        self.assertEqual([p for p in (self.dir / "o").rglob("*") if p.is_file()] if (self.dir / "o").exists() else [], [])
 
     def test_never_overwrites(self):
         self.build(LAB_SPEC)
@@ -302,7 +307,10 @@ class BuildTests(Base):
         args, _ = self.fake()
         root = self.dir / "Clients"
         (root / "Springfield").mkdir(parents=True)
+        template = fixtures.make_template(self.dir / "template.isf")
+        fixtures.add_full_price_list(self.dir / "fake" / "Intangi" / "cache")
         code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(LAB_SPEC)),
+                                  "--template", str(template), "--price-list", fixtures.FULL_PRICE_LIST,
                                   "--client", "Springfield Public Schools", "--client-root", str(root))
         self.assertEqual(code, 0, stderr)
         self.assertTrue((root / "Springfield" / "Fake-Lab-bom.xlsx").exists())

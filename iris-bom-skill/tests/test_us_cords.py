@@ -35,7 +35,7 @@ class UsCordBase(Base):
         spec = {"project": "P", "sites": [{"name": "S", "lines": lines}], **spec_kw}
         code, stdout, stderr = run_cli(*self.args, "build", "--spec", str(self.write_spec(spec)),
                                        "--out", str(self.out), "--template", str(self.template),
-                                       "--isf", *extra)
+                                       "--isf", "--no-exports", *extra)
         return code, stdout, stderr
 
     def equipment(self):

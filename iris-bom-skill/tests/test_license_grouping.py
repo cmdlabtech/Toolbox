@@ -141,6 +141,7 @@ class LicenseGroupingTests(Base):
         self.cache = paths["cache"]
         add_license_catalog(self.cache)
         self.template = fixtures.make_template(self.dir / "template.isf")
+        fixtures.add_full_price_list(self.dir / "fake" / "Intangi" / "cache")
         self.n = 0
 
     def build(self, lines, *extra):
@@ -148,7 +149,7 @@ class LicenseGroupingTests(Base):
         self.out = self.dir / f"out{self.n}"
         spec = self.write_spec({"project": "P", "sites": [{"name": "S", "lines": lines}]})
         return run_cli(*self.args, "build", "--spec", str(spec), "--out", str(self.out),
-                       "--template", str(self.template), "--isf", "--format", "csv", *extra)
+                       "--template", str(self.template), "--isf", "--price-list", fixtures.FULL_PRICE_LIST, "--format", "csv", *extra)
 
     def equipment(self):
         ds = site_of(self.out / "P.isf")

@@ -24,13 +24,14 @@ class ChildQuantities(Base):
         super().setUp()
         self.args, self.paths = self.fake()
         self.template = fixtures.make_template(self.dir / "template.isf")
+        fixtures.add_full_price_list(self.dir / "fake" / "Intangi" / "cache")
         self.out = self.dir / "out"
         self.path = self.out / "P.isf"
 
     def build(self, lines, *extra):
         spec = {"project": "P", "sites": [{"name": "S", "lines": lines}]}
         return run_cli(*self.args, "build", "--spec", str(self.write_spec(spec)), "--out", str(self.out),
-                       "--template", str(self.template), "--isf", *extra)
+                       "--template", str(self.template), "--isf", "--price-list", fixtures.FULL_PRICE_LIST, *extra)
 
     def parts(self):
         """[(device quantity multiplier, [(part number, PRT_QTY, SOURCE)])] per equipment."""
@@ -83,7 +84,7 @@ class ChildQuantities(Base):
         spec.write_text("sku,qty,parent\nFAKE-SW-24B,5,\nFAKE-PSU-2,10,FAKE-SW-24B\n")
         self.assertEqual(
             run_cli(*self.args, "build", "--spec", str(spec), "--out", str(self.out),
-                    "--template", str(self.template), "--isf")[0],
+                    "--template", str(self.template), "--isf", "--no-exports")[0],
             0,
         )
         root = isf.decode_isf(self.out / "csv-spec.isf").root

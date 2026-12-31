@@ -17,9 +17,9 @@ Unofficial. Not affiliated with, endorsed by, or supported by Intangi or HPE.
 
 - The user asks for a BOM in Iris format, an Iris export, or a Juniper BOM CSV.
 - The user asks for an Iris project file (`.isf`) built from a part list.
-- The user wants list prices on the BOM. Use `--price-list` (Step 4). Output
-  is budgetary; without `--price-list`, prices stay blank unless the user
-  supplies them.
+- The user wants list prices on the BOM. Every export needs `--price-list`
+  (Step 4), and every line other than an `incl.` line must have a catalog
+  price. Output is budgetary.
 
 ## Requirements
 
@@ -69,11 +69,14 @@ exactly; never invent SKUs.
 ```
 
 Line fields: `sku`, `qty` (required); `description`, `parent` (SKU of the
-line it belongs under), `unit_price`, `included`, `standalone`, `duration`
+line it belongs under), `included`, `standalone`, `duration`
 (months) are optional. For `.isf` troubleshooting only: `model_option` (exact
 option text of the model picker in Iris), `family_sku` (a SKU from the same
 product family that Iris lists), `iris_sku` (the number Iris uses if the
 user's differs), `power_cord` (exact power cord option text).
+
+A `unit_price` in the spec is still accepted but ignored: exports use catalog
+prices only.
 
 Every line's `qty`, including a child line with `parent`, is the total for
 that line across the site. The `.isf` stores a child as the quantity per
@@ -94,7 +97,7 @@ The first run builds a private index of the user's own catalog in
 `~/.iris-bom/` (override with `IRIS_BOM_HOME`). That index stays on the
 computer: never commit, upload, paste, or share it or its contents.
 
-## Step 3b: pricing (only when the user wants prices)
+## Step 3b: pricing (required for exports)
 
 ```bash
 python3 scripts/iris_bom.py pricelists
@@ -109,33 +112,51 @@ prices anywhere else.
 ## Step 4: build
 
 ```bash
-# Exports only (default): normal xlsx, plus Juniper CSV when vendor is juniper
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output
+# Default: the .isf, plus the priced xlsx, plus the Juniper CSV when vendor is juniper
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
+    --template ~/iris-template.isf --price-list "USA Price List (USD)"
 
 # Put files in an existing per-client folder layout (matches existing names)
-python3 scripts/iris_bom.py build --spec spec.json --client "Client" --client-root "~/Clients"
+python3 scripts/iris_bom.py build --spec spec.json --template ~/iris-template.isf \
+    --price-list "USA Price List (USD)" --client "Client" --client-root "~/Clients"
 
-# Priced BOM, as xlsx, csv, or both (csv has the same columns as the xlsx)
+# Priced BOM as csv or both (csv has the same columns as the xlsx)
 python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
-    --price-list "USA Price List (USD)" --format both
+    --template ~/iris-template.isf --price-list "USA Price List (USD)" --format both
 
-# Also an .isf, only when the user asks for one
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --isf --template ~/iris-template.isf
+# Only the .isf, with no exports and no price list
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output \
+    --template ~/iris-template.isf --no-exports
 ```
 
+- The `.isf` is the default output. `build` always writes it first, and the
+  exports are built only from that `.isf`, never straight from the spec. When
+  the spec carries `form_470`, the exports use the verified `.isf`. Lines keep
+  the spec's order, with each child under its parent and included lines under
+  their device. Lines that exist only in the `.isf`, such as included power
+  cords, go under their parent.
+- `--template` is required for every build. Without it the build exits 4 and
+  writes no files. If the `.isf` cannot be written, the exports are refused.
+- `--no-exports` writes only the `.isf` and does not need a price list.
+- `--isf` is still accepted, but it is no longer needed because the `.isf` is
+  always written.
 - `--format` is `xlsx` (default), `csv`, or `both`. The Juniper CSV is a
-  separate file, still written for Juniper BOMs, and is not priced.
-- `--price-list` takes a list id, its name, or a piece of the name that
-  matches exactly one list. An unknown, ambiguous, or not-downloaded list
-  exits 5 and writes nothing.
-- Pricing fills Unit Price and Price List and keeps the formulas and Quote
-  Total. A line it cannot price (part not in the catalog, no entry in the
-  list, listed at 0, or a price that depends on a core part or configuration)
-  keeps a blank Unit Price, gets a `NOT PRICED: <reason>` Price Note, and is
-  printed as a `warning:` line. Never type in a price for those lines. A
-  `unit_price` the user supplied in the spec is kept. The Quote Total label
-  says how many unpriced lines it leaves out; repeat that to the user.
-- `.isf` is opt-in. Only add `--isf` when the user asks for an Iris file.
+  separate file, written for every priced Juniper BOM.
+- `--price-list` is required for exports. It takes a list id, its name, or a
+  piece of the name that matches exactly one downloaded list. An unknown,
+  ambiguous, or not-downloaded list exits 5 and writes nothing. Without
+  `--price-list`, the `.isf` is still written, the exports are refused, and the
+  build exits 5.
+- Exports need 100% catalog pricing. Pricing fills Unit Price and Price List
+  and keeps the formulas and Quote Total. If any line other than an `incl.`
+  line has no catalog price (no entry in the list, listed at 0, or a price
+  that depends on a core part or configuration), the exports are refused
+  (exit 5) and each unpriced line is printed as
+  `error: unpriced line: <SKU> qty <N>: <reason>`. The `.isf` is still written.
+  No export is written with a blank price. Never type in a price for those
+  lines. A `unit_price` in the spec is ignored; exports use catalog prices
+  only. Lines marked `included` and included power cords are `incl.` and do not
+  need a price.
 - `--template` is a project the user saved in their own Iris: a new project
   with one site, one configurable device placed, and (if the BOM has loose
   parts such as optics) one loose part. No customer details. The generated
@@ -265,14 +286,15 @@ a price is still reported as unpriced.
 Only configurable devices whose Iris model has a Power Cord Selection picker
 get these lines. Optics, transceivers, DAC cables, and other loose accessories
 never get a cord line. If the spec already lists the same cord under the
-device, no duplicate is added. If no cord can be chosen, the exports contain
-no cord line for that slot and the build prints a warning; set `power_cord`
-on the device. These generated lines change only the exports, not the spec or
-the `.isf`.
+device, no duplicate is added. If no cord can be chosen, the build stops and
+writes neither the `.isf` nor the exports; set `power_cord` on the device.
+These generated lines change only the exports, not the spec or the `.isf`.
 
-When the Juniper CSV contains included power cords, it keeps its standard
-ordering columns and adds `Description`, `Unit Price`, and `Total` so those
-lines also show `incl.` and a zero total.
+The Juniper CSV keeps its seven standard ordering columns and always adds
+`Description`, `Unit Price`, and `Total` after them. Every priced line shows its
+catalog unit price and total (unit price times quantity, list price before
+discount), and included power cords show `incl.` and `0.00`. Whether Juniper's
+import accepts these extra columns is unverified.
 
 ## Juniper SRX firewalls and pre-configured bundles
 
@@ -344,7 +366,7 @@ Form 470 allows an equivalent, and list the accepted equivalent part numbers in
 labor, installation, or professional services is also treated as labor.
 
 ```bash
-python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --isf --template ~/iris-template.isf
+python3 scripts/iris_bom.py build --spec spec.json --out ./bom-output --template ~/iris-template.isf --price-list "USA Price List (USD)"
 python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>.isf
 ```
 
@@ -366,9 +388,20 @@ python3 scripts/iris_bom.py verify --spec spec.json --isf ./bom-output/<project>
   fails `verify` with a clear message. It never passes silently.
 - When the spec carries `form_470`, `build` runs the same check on the `.isf` it
   builds before writing any export. If verify is not clean, the `.isf` is still
-  written, the exports are not, and the build exits with 6. Without `--isf` there
-  is no built `.isf` to check, so the export is refused. A spec without
-  `form_470` builds and exports as before.
+  written, the exports are not, and the build exits with 6. If no `.isf` is
+  written, there is no `.isf` to check, so the export is refused. A spec without
+  `form_470` is not checked against a Form 470 and still exports when the
+  `.isf` is written and every line is priced.
+
+## Exit codes
+
+- 0: success.
+- 2: preflight failed.
+- 3: the `.isf` could not be written, so the exports were refused.
+- 4: usage error, including a missing `--template`.
+- 5: pricing problem: no price list for exports, a refused price list, or an
+  unpriced line.
+- 6: Form 470 verify found a mismatch, so the exports were refused.
 
 ## Step 5: report back
 

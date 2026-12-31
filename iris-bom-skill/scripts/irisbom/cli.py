@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import __version__, catalog, clients, configure, export_cords, exports, isf, preflight, pricing, spec as specmod
-from . import verify as verifymod
+from . import isf_export, verify as verifymod
 from .models import ModelStore
 
 EXIT_PREFLIGHT = 2
@@ -63,9 +63,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--format", choices=("xlsx", "csv", "both"), default="xlsx",
                    help="BOM file type: xlsx (default), csv (same columns as the xlsx), or both")
     s.add_argument("--price-list", default="",
-                   help="Fill Unit Price from this downloaded Iris price list (id or name; see 'pricelists')")
-    s.add_argument("--isf", action="store_true", help="Also write a generated .isf project (opt-in)")
-    s.add_argument("--template", default="", help="A project you saved in your own Iris (needed for --isf)")
+                   help="Downloaded Iris price list (id or name; see 'pricelists'). Required for exports")
+    s.add_argument("--isf", action="store_true", help="Accepted for compatibility; the .isf is always written")
+    s.add_argument("--no-exports", action="store_true", help="Write only the .isf, without BOM exports")
+    s.add_argument("--template", default="", help="A project you saved in your own Iris (always needed)")
     s.add_argument("--allow-partial", action="store_true", help="Write the .isf even if some lines failed")
     s.add_argument("--json", action="store_true", help="Print a JSON summary")
 
@@ -259,114 +260,125 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
     base = _slug(args.basename or spec.get("project") or Path(args.spec).stem)
 
     currency = "USD"
-    if book is not None:
-        report = pricing.apply(lines, index, book)
-        currency = book.currency or "USD"
-        summary["pricing"] = report.as_dict()
-        # Counts and the list name only; unit prices and totals stay in the
-        # export files (and in --json, which is opt-in), not on stdout.
-        summary["notes"].append(
-            f"priced {report.priced} of {report.total_lines} lines from {report.price_list} "
-            f"(downloaded {report.updated})"
-        )
-        if report.kept_supplied:
-            summary["notes"].append(f"{report.kept_supplied} line(s) kept the unit_price from your spec")
-        for row in report.skipped_rows:
-            summary["warnings"].append(
-                f"{row} skipped: {report.price_list} has a unit-of-measure mismatch on this part, "
-                "which is not on this BOM"
-            )
-        seen = set()
-        for item in report.unpriced:
-            key = (item["sku"], item["status"])
-            if key not in seen:
-                seen.add(key)
-                summary["warnings"].append(f"{item['sku']} NOT PRICED: {item['reason']}")
 
     code = 0
     built_isf: Optional[bytes] = None
-    gated = "form_470" in spec
-    if args.isf:
-        if not args.template:
-            summary["errors"].append(
-                "--isf needs --template: a project saved from your own Iris with one site and one device"
-            )
+    if not args.template:
+        summary["errors"].append(
+            "--template is required: a project saved from your own Iris with one site and one device. "
+            "The .isf is the default output, and exports are built from it"
+        )
+        code = EXIT_USAGE
+    else:
+        try:
+            template = isf.load_template(Path(args.template).expanduser())
+        except (isf.TemplateError, ValueError, OSError) as exc:
+            summary["errors"].append(f"template: {exc}")
             code = EXIT_USAGE
         else:
+            country_name = configure.region_country_name(region, args.country)
+            country_numb = catalog.country_number(index, country_name) if country_name else ""
+            store = ModelStore(cache, learned=template.learned)
+            isf_warnings: list[str] = []
+            placement_errors: list[str] = []
             try:
-                template = isf.load_template(Path(args.template).expanduser())
-            except (isf.TemplateError, ValueError, OSError) as exc:
-                summary["errors"].append(f"template: {exc}")
+                data, notes, errors = isf.build_isf(
+                    project_name=str(spec.get("project") or base),
+                    sites=spec.get("sites") or [],
+                    template=template,
+                    index=index,
+                    store=store,
+                    region=region,
+                    country_numb=country_numb,
+                    allow_partial=args.allow_partial,
+                    warnings=isf_warnings,
+                    placement_errors=placement_errors,
+                )
+            except isf.TemplateError as exc:
+                summary["errors"].append(str(exc))
                 code = EXIT_USAGE
             else:
-                country_name = configure.region_country_name(region, args.country)
-                country_numb = catalog.country_number(index, country_name) if country_name else ""
-                store = ModelStore(cache, learned=template.learned)
-                isf_warnings: list[str] = []
-                placement_errors: list[str] = []
-                try:
-                    data, notes, errors = isf.build_isf(
-                        project_name=str(spec.get("project") or base),
-                        sites=spec.get("sites") or [],
-                        template=template,
-                        index=index,
-                        store=store,
-                        region=region,
-                        country_numb=country_numb,
-                        allow_partial=args.allow_partial,
-                        warnings=isf_warnings,
-                        placement_errors=placement_errors,
-                    )
-                except isf.TemplateError as exc:
-                    summary["errors"].append(str(exc))
-                    code = EXIT_USAGE
+                summary["notes"] += notes
+                summary["warnings"] += isf_warnings
+                summary["errors"] += errors
+                if placement_errors or (errors and not args.allow_partial):
+                    summary["errors"].append(".isf not written because some lines failed (see above)")
+                    code = EXIT_ISF_ERRORS
                 else:
-                    summary["notes"] += notes
-                    summary["warnings"] += isf_warnings
-                    summary["errors"] += errors
-                    if placement_errors or (errors and not args.allow_partial):
-                        summary["errors"].append(".isf not written because some lines failed (see above)")
-                        code = EXIT_ISF_ERRORS
-                    else:
-                        isf_path = _unique(out_dir / f"{base}.isf")
-                        built_isf = data
-                        isf_path.write_bytes(data)
-                        summary["files"].append(str(isf_path))
+                    isf_path = _unique(out_dir / f"{base}.isf")
+                    built_isf = data
+                    isf_path.write_bytes(data)
+                    summary["files"].append(str(isf_path))
 
-    export_allowed = True
-    if gated:
-        root = isf.decode_isf(built_isf).root if built_isf is not None else None
+    root = isf.decode_isf(built_isf).root if built_isf is not None else None
+    export_allowed = not args.no_exports
+    if export_allowed and root is None:
+        export_allowed = False
+        summary["errors"].append("export refused: exports are built from the .isf, and no .isf was written")
+        code = code or EXIT_ISF_ERRORS
+    if export_allowed and "form_470" in spec:
         report = verifymod.verify(spec, root, index)
         summary["verify"] = {"ok": report.ok, "form_470": report.number, "mismatches": report.mismatches}
         summary["notes"] += [l for l in report.lines() if not l.startswith("mismatch:")]
         if not report.ok:
             export_allowed = False
-            if root is None and not args.isf:
-                summary["errors"].append(
-                    "export refused: the spec carries Form 470 requirements, and verify needs the built .isf; "
-                    "build with --isf --template first"
-                )
             summary["errors"] += [f"verify mismatch: {m}" for m in report.mismatches]
             summary["errors"].append("export refused until verify is clean")
             code = code or EXIT_VERIFY
-    if export_allowed:
-        export_spec = export_cords.with_included_cords(
-            spec,
-            index=index,
-            store=ModelStore(cache),
-            region=region,
-            country_numb=catalog.country_number(index, configure.region_country_name(region, args.country)),
-            warnings=summary["warnings"],
-            notes=summary["notes"],
+    if export_allowed and book is None:
+        export_allowed = False
+        summary["errors"].append(
+            "export refused: exports need 100% catalog pricing; select a downloaded price list with --price-list "
+            "(see 'pricelists'), or use --no-exports to write only the .isf"
         )
+        code = code or EXIT_PRICING
+    if export_allowed:
+        # Exports are built from the .isf that was written, never straight from the spec.
+        export_spec = isf_export.spec_from_isf(root, spec, index, ModelStore(cache))
+        export_lines = specmod.all_lines(export_spec)
+        pricing_report = pricing.apply(export_lines, index, book)
+        currency = book.currency or "USD"
+        summary["pricing"] = pricing_report.as_dict()
+        summary["notes"].append(
+            f"priced {pricing_report.priced} of {pricing_report.total_lines} lines from {pricing_report.price_list} "
+            f"(downloaded {pricing_report.updated})"
+        )
+        for row in pricing_report.skipped_rows:
+            summary["warnings"].append(
+                f"{row} skipped: {pricing_report.price_list} has a unit-of-measure mismatch on this part, "
+                "which is not on this BOM"
+            )
+        unpriced = [
+            line for line in export_lines
+            if not (line.get("included") or str(line.get("unit_price", "")).lower() == "incl.")
+            and not isinstance(line.get("unit_price"), (int, float))
+        ]
+        if unpriced:
+            export_allowed = False
+            for line in unpriced:
+                reason = str(line.get("price_note") or "NOT PRICED").replace("NOT PRICED: ", "")
+                summary["errors"].append(f"unpriced line: {line.get('sku')} qty {line.get('qty')}: {reason}")
+            summary["errors"].append(
+                f"export refused: {len(unpriced)} line(s) have no catalog price in {pricing_report.price_list}"
+            )
+            code = code or EXIT_PRICING
 
+    if export_allowed:
+        export_details: dict[str, dict[str, str]] = {}
+        for line in export_lines:
+            part = catalog.part(index, line.get("sku") or "")
+            if part:
+                export_details[line["sku"]] = {
+                    "description": part.get("description", ""),
+                    "manufacturer": catalog.manufacturer_name(index, line["sku"]),
+                }
         if args.format in ("xlsx", "both"):
             xlsx = _unique(out_dir / f"{base}-bom.xlsx")
-            exports.write_normal_xlsx(export_spec, xlsx, catalog=details, currency=currency)
+            exports.write_normal_xlsx(export_spec, xlsx, catalog=export_details, currency=currency)
             summary["files"].append(str(xlsx))
         if args.format in ("csv", "both"):
             bom_csv = _unique(out_dir / f"{base}-bom.csv")
-            exports.write_normal_csv(export_spec, bom_csv, catalog=details)
+            exports.write_normal_csv(export_spec, bom_csv, catalog=export_details)
             summary["files"].append(str(bom_csv))
         if vendor == "juniper":
             csv_path = _unique(out_dir / f"{base}-juniper-bom.csv")

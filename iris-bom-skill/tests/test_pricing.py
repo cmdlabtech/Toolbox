@@ -31,7 +31,17 @@ SPEC = {
         {"sku": "FAKEAP7-US", "qty": 4},
         {"sku": "FAKE-SUB-3Y", "qty": 4, "parent": "FAKEAP7-US"},
         {"sku": "FAKE-DAC-1M", "qty": 2},
-        {"sku": "NOPE-NOT-A-PART", "qty": 1},
+    ]}],
+}
+
+PRICED_SPEC = {
+    "project": "Fake Priced",
+    "client": "Fake Client",
+    "vendor": "fakevendor",
+    "sites": [{"name": "Site 1", "lines": [
+        {"sku": "FAKE-SW-24B", "qty": 2},
+        {"sku": "FAKEAP7-US", "qty": 4},
+        {"sku": "FAKE-SW-24A", "qty": 1},
     ]}],
 }
 
@@ -41,9 +51,10 @@ class PricingBase(Base):
         args, paths = self.fake()
         fixtures.add_price_lists(paths["cache"])
         self.cache = paths["cache"]
+        template = fixtures.make_template(self.dir / "template.isf")
         out = self.dir / "out"
         code, stdout, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(spec)),
-                                       "--out", str(out), *extra)
+                                       "--out", str(out), "--template", str(template), *extra)
         return code, stdout, stderr, out / "Fake Client"
 
     def rows(self, path: Path) -> dict[str, list[str]]:
@@ -75,7 +86,7 @@ class PriceListDiscovery(PricingBase):
 
 class PricedXlsx(PricingBase):
     def test_prices_fill_in_and_formulas_stay(self):
-        code, _, stderr, out = self.build("--price-list", "Fake Price List (USD)")
+        code, _, stderr, out = self.build("--price-list", "Fake Price List (USD)", spec=PRICED_SPEC)
         self.assertEqual(code, 0, stderr)
         ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
         by_sku = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
@@ -86,51 +97,47 @@ class PricedXlsx(PricingBase):
         self.assertEqual(ws.cell(r, 10).value, "Fake Price List (USD)")
         self.assertEqual(ws.cell(by_sku["FAKEAP7-US"], 5).value, 321)
         total_row = ws.max_row
-        self.assertEqual(ws.cell(total_row, 3).value, "Quote Total (excludes 4 unpriced lines)")
+        self.assertEqual(ws.cell(total_row, 3).value, "Quote Total")
         self.assertEqual(ws.cell(total_row, 9).value, f"=SUM(I2:I{total_row - 1})")
 
     def test_unpriced_lines_are_flagged_and_never_guessed(self):
+        # Exports need 100% catalog pricing, so unpriced lines refuse the exports.
         code, stdout, stderr, out = self.build("--price-list", "Fake Price List (USD)", "--json")
-        self.assertEqual(code, 0, stderr)
-        ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
-        self.assertEqual(ws["K1"].value, "Price Note")
-        by_sku = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
+        self.assertEqual(code, 5, stderr)
+        self.assertFalse(any(p.suffix in (".xlsx", ".csv") for p in out.iterdir()), list(out.iterdir()))
+        self.assertTrue((out / "Fake-Priced.isf").exists())
         expect = {
             "FAKE-PSU-2": "lists this part at 0",
             "FAKE-SUB-3Y": "core part",
             "FAKE-DAC-1M": "no entry",
-            "NOPE-NOT-A-PART": "not found in your Iris part catalog",
-        }
-        for sku, why in expect.items():
-            r = by_sku[sku]
-            self.assertIn(why, ws.cell(r, 11).value, sku)
-            self.assertTrue(ws.cell(r, 11).value.startswith("NOT PRICED"), sku)
-            self.assertIn(ws.cell(r, 5).value, (None, ""), sku)
-            self.assertIsNone(ws.cell(r, 7).value, sku)   # no Sub Total formula
-            self.assertIsNone(ws.cell(r, 10).value, sku)  # no Price List stamp
-        self.assertIsNone(ws.cell(by_sku["FAKE-SW-24B"], 11).value)
+                    }
         summary = json.loads(stdout)
+        listed = [l for l in summary["errors"] if l.startswith("unpriced line: ")]
+        self.assertEqual(len(listed), 3, summary["errors"])
+        for sku, why in expect.items():
+            line = next((l for l in listed if l.startswith(f"unpriced line: {sku} qty ")), "")
+            self.assertIn(why, line, sku)
+        self.assertNotIn("unpriced line: FAKE-SW-24B", stdout)
+        self.assertTrue(any(e.startswith("export refused: 3 line(s) have no catalog price") for e in summary["errors"]))
         self.assertEqual(summary["pricing"]["priced"], 2)
-        self.assertEqual(summary["pricing"]["lines"], 6)
+        self.assertEqual(summary["pricing"]["lines"], 5)
         self.assertEqual({u["sku"] for u in summary["pricing"]["unpriced"]}, set(expect))
-        self.assertEqual(summary["pricing"]["list_total_before_discount"], "3753.12")
-        self.assertEqual(len(summary["warnings"]), 4)
 
     def test_human_summary_names_each_unpriced_sku(self):
         code, stdout, stderr, _ = self.build("--price-list", "Fake Price List (USD)")
-        self.assertEqual(code, 0)
-        self.assertIn("priced 2 of 6 lines from Fake Price List (USD)", stdout)
-        for sku in ("FAKE-PSU-2", "FAKE-SUB-3Y", "FAKE-DAC-1M", "NOPE-NOT-A-PART"):
-            self.assertRegex(stderr, rf"warning: {sku} NOT PRICED")
+        self.assertEqual(code, 5)
+        self.assertIn("priced 2 of 5 lines from Fake Price List (USD)", stdout)
+        for sku in ("FAKE-PSU-2", "FAKE-SUB-3Y", "FAKE-DAC-1M"):
+            self.assertRegex(stderr, rf"error: unpriced line: {sku} qty ")
         # Unit prices and totals stay out of the default (non-JSON) summary.
         combined = stdout + stderr
         for fragment in ("1234.56", "321", "3753", "3,753", "45.5", "100.00", "95.18"):
             self.assertNotIn(fragment, combined)
 
     def test_json_opt_in_still_includes_the_list_total(self):
-        code, stdout, _, _ = self.build("--price-list", "Fake Price List (USD)", "--json")
+        code, stdout, _, _ = self.build("--price-list", "Fake Price List (USD)", "--json", spec=PRICED_SPEC)
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(stdout)["pricing"]["list_total_before_discount"], "3753.12")
+        self.assertEqual(json.loads(stdout)["pricing"]["list_total_before_discount"], "3853.12")
 
     def test_supplied_price_wins_and_is_not_restamped(self):
         spec = {"project": "Fake Priced", "client": "Fake Client", "vendor": "fakevendor",
@@ -138,8 +145,9 @@ class PricedXlsx(PricingBase):
         code, stdout, stderr, out = self.build("--price-list", "920001", spec=spec)
         self.assertEqual(code, 0, stderr)
         ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
-        self.assertEqual(ws["E2"].value, 10)
-        self.assertIn("kept the unit_price from your spec", stdout)
+        # Exports are priced only from the catalog, so the spec's unit_price is not used.
+        self.assertEqual(ws["E2"].value, 1234.56)
+        self.assertNotIn("kept the unit_price from your spec", stdout)
 
     def test_included_lines_stay_included(self):
         spec = {"project": "Fake Priced", "client": "Fake Client", "vendor": "fakevendor",
@@ -154,9 +162,24 @@ class PricedXlsx(PricingBase):
         self.assertNotIn("FAKE-PSU-2", stderr)
 
     def test_float_noise_in_the_cache_rounds_to_cents(self):
+        # FAKE-SW-48Z cannot be placed in an .isf, and exports now come from the .isf,
+        # so the float-noise price is moved onto FAKE-SW-24B in the fake list.
+        def noisy(body):
+            return body.replace("<UPRICE>1234.56</UPRICE>", "<UPRICE>95.1800000000000068</UPRICE>", 1)
+        args, paths = self.fake()
+        fixtures.add_price_lists(paths["cache"])
         spec = {"project": "Fake Priced", "client": "Fake Client", "vendor": "fakevendor",
-                "sites": [{"name": "Site 1", "lines": [{"sku": "FAKE-SW-48Z", "qty": 3}]}]}
-        _, stdout, _, out = self.build("--price-list", "920001", "--json", spec=spec)
+                "sites": [{"name": "Site 1", "lines": [{"sku": "FAKE-SW-24B", "qty": 3}]}]}
+        # build() recreates the fake cache, so change the price list after that.
+        original = fixtures.add_price_lists
+        def add_then_noise(cache):
+            original(cache)
+            fixtures._rewrite_body(Path(cache) / "deploy" / "plist920001.mod", noisy)
+        fixtures.add_price_lists = add_then_noise
+        try:
+            _, stdout, _, out = self.build("--price-list", "920001", "--json", spec=spec)
+        finally:
+            fixtures.add_price_lists = original
         self.assertEqual(load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]["E2"].value, 95.18)
         self.assertEqual(json.loads(stdout)["pricing"]["list_total_before_discount"], "285.54")
 
@@ -180,23 +203,22 @@ class PricedXlsx(PricingBase):
 
 class PricedCsv(PricingBase):
     def test_csv_mirrors_the_xlsx_columns_and_totals(self):
-        code, _, stderr, out = self.build("--price-list", "Fake Price List (USD)", "--format", "csv")
+        code, _, stderr, out = self.build("--price-list", "Fake Price List (USD)", "--format", "csv", spec=PRICED_SPEC)
         self.assertEqual(code, 0, stderr)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["Fake-Priced-bom.csv"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["Fake-Priced-bom.csv", "Fake-Priced.isf"])
         with (out / "Fake-Priced-bom.csv").open(newline="", encoding="utf-8") as fh:
             table = list(csv.reader(fh))
         self.assertEqual(table[0], ["Line#", "Part Number", "Description", "Manufacturer", "Unit Price",
-                                    "Quantity", "Sub Total", "Discount", "Total", "Price List", "Price Note"])
+                                    "Quantity", "Sub Total", "Discount", "Total", "Price List"])
         rows = {r[1]: r for r in table if r[1]}
         sw = rows["FAKE-SW-24B"]
         self.assertEqual(sw[2], "Fake 24-port PoE switch B")
         self.assertEqual(sw[4:10], ["1234.56", "2", "2469.12", "0", "2469.12", "Fake Price List (USD)"])
         self.assertEqual(rows["FAKEAP7-US"][4:10], ["321.00", "4", "1284.00", "0", "1284.00", "Fake Price List (USD)"])
-        dac = rows["FAKE-DAC-1M"]
-        self.assertEqual((dac[4], dac[6], dac[8], dac[9]), ("", "", "", ""))
-        self.assertTrue(dac[10].startswith("NOT PRICED"))
-        self.assertEqual(table[-1][2], "Quote Total (excludes 4 unpriced lines)")
-        self.assertEqual(table[-1][8], "3753.12")
+        swa = rows["FAKE-SW-24A"]
+        self.assertEqual(swa[4:10], ["100.00", "1", "100.00", "0", "100.00", "Fake Price List (USD)"])
+        self.assertEqual(table[-1][2], "Quote Total")
+        self.assertEqual(table[-1][8], "3853.12")
 
     def test_csv_total_applies_the_discount(self):
         spec = {"project": "Fake Priced", "client": "Fake Client", "vendor": "fakevendor",
@@ -211,7 +233,7 @@ class PricedCsv(PricingBase):
             self.assertEqual(list(csv.reader(fh))[-1][8], "2172.84")  # 1851.84 + 321.00
 
     def test_csv_and_xlsx_agree(self):
-        code, _, stderr, out = self.build("--price-list", "920001", "--format", "both")
+        code, _, stderr, out = self.build("--price-list", "920001", "--format", "both", spec=PRICED_SPEC)
         self.assertEqual(code, 0, stderr)
         ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
         csv_rows = self.rows(out / "Fake-Priced-bom.csv")
@@ -229,40 +251,39 @@ class PricedCsv(PricingBase):
     def test_format_choices(self):
         for fmt, expect in (("xlsx", [".xlsx"]), ("csv", [".csv"]), ("both", [".csv", ".xlsx"])):
             with self.subTest(fmt=fmt):
-                code, _, stderr, out = self.build("--format", fmt)
+                code, _, stderr, out = self.build("--price-list", "920001", "--format", fmt, spec=PRICED_SPEC)
                 self.assertEqual(code, 0, stderr)
-                self.assertEqual(sorted(p.suffix for p in out.iterdir()), expect)
+                self.assertEqual(sorted(p.suffix for p in out.iterdir()), sorted(expect + [".isf"]))
                 for p in out.iterdir():
                     p.unlink()
 
-    def test_default_is_still_xlsx_only_with_blank_prices(self):
-        code, _, stderr, out = self.build()
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual([p.name for p in out.iterdir()], ["Fake-Priced-bom.xlsx"])
-        ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
-        self.assertIsNone(ws["E2"].value)
-        self.assertIsNone(ws["K1"].value)
+    def test_without_a_price_list_exports_are_refused_and_only_the_isf_is_written(self):
+        code, _, stderr, out = self.build(spec=PRICED_SPEC)
+        self.assertEqual(code, 5, stderr)
+        self.assertIn("exports need 100% catalog pricing", stderr)
+        self.assertEqual([p.name for p in out.iterdir()], ["Fake-Priced.isf"])
 
-    def test_unpriced_csv_has_no_note_column_and_zero_total(self):
-        code, _, _, out = self.build("--format", "csv")
-        with (out / "Fake-Priced-bom.csv").open(newline="", encoding="utf-8") as fh:
-            table = list(csv.reader(fh))
-        self.assertEqual(len(table[0]), 10)
-        self.assertEqual(table[-1][2:9:6], ["Quote Total", "0.00"])  # nothing flagged, nothing excluded
+    def test_without_a_price_list_csv_export_is_refused_too(self):
+        code, _, stderr, out = self.build("--format", "csv", spec=PRICED_SPEC)
+        self.assertEqual(code, 5, stderr)
+        self.assertEqual([p.name for p in out.iterdir()], ["Fake-Priced.isf"])
 
-    def test_juniper_csv_is_unchanged_next_to_a_priced_csv(self):
-        spec = dict(SPEC, vendor="juniper")
+    def test_juniper_csv_is_priced_next_to_a_priced_csv(self):
+        spec = dict(PRICED_SPEC, vendor="juniper")
         code, _, stderr, out = self.build("--price-list", "920001", "--format", "csv", spec=spec)
         self.assertEqual(code, 0, stderr)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["Fake-Priced-bom.csv", "Fake-Priced-juniper-bom.csv"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()),
+                         ["Fake-Priced-bom.csv", "Fake-Priced-juniper-bom.csv", "Fake-Priced.isf"])
         table = list(csv.reader((out / "Fake-Priced-juniper-bom.csv").read_text().splitlines()))
         self.assertEqual(",".join(table[0][:7]),
                          "Sequence Number,Part Number,Qty,Duration,Parent SKU,Dynamic Bundle Child Parts,Standalone SKU")
         self.assertEqual(table[0][7:], ["Description", "Unit Price", "Total"])
-        # Catalog pricing does not add prices to the ordered parts here.
+        prices = {row[1]: row[7:] for row in table[1:]}
+        self.assertEqual(prices["FAKE-SW-24B"][1:], ["1234.56", "2469.12"])
+        self.assertEqual(prices["FAKEAP7-US"][1:], ["321.00", "1284.00"])
+        self.assertEqual(prices["FAKE-SW-24A"][1:], ["100.00", "100.00"])
         for row in table[1:]:
-            if row[8] != "incl.":
-                self.assertEqual(row[7:], ["", "", ""])
+            self.assertTrue(row[8] and row[9], row)
 
 
 class BadPriceList(PricingBase):
@@ -293,7 +314,7 @@ class PriceFileSafety(PricingBase):
             return real(self_path)
 
         with mock.patch.object(Path, "read_bytes", spy):
-            code, _, stderr, _ = self.build("--price-list", "920001")
+            code, _, stderr, _ = self.build("--price-list", "920001", spec=PRICED_SPEC)
         self.assertEqual(code, 0, stderr)
         deploy_reads = sorted(n for d, n in opened if d == "deploy")
         self.assertEqual(deploy_reads, ["plist920001.mod", "price_9_20001231120000.idx"])
@@ -309,8 +330,8 @@ class PriceFileSafety(PricingBase):
             return real(self_path)
 
         with mock.patch.object(Path, "read_bytes", spy):
-            code, _, stderr, _ = self.build()
-        self.assertEqual(code, 0, stderr)
+            code, _, stderr, _ = self.build(spec=PRICED_SPEC)
+        self.assertEqual(code, 5, stderr)
         self.assertEqual([n for n in opened if n.startswith(("plist", "price_"))], [])
 
     def test_price_reader_refuses_everything_else(self):
@@ -344,15 +365,11 @@ class NoGuessing(PricingBase):
                     {"sku": "FAKE-DAC-1M", "qty": 2},
                     {"sku": "FAKE-SW-24A", "qty": 1}]}]}
         code, _, stderr, out = self.build("--price-list", "920001", spec=spec)
-        self.assertEqual(code, 0, stderr)
-        ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
-        rows = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
-        dac, sw = rows["FAKE-DAC-1M"], rows["FAKE-SW-24A"]
-        self.assertIn(ws.cell(dac, 5).value, (None, ""))
-        self.assertNotEqual(ws.cell(dac, 5).value, 0)
-        self.assertNotEqual(ws.cell(dac, 5).value, ws.cell(sw, 5).value)
-        self.assertTrue(ws.cell(dac, 11).value.startswith("NOT PRICED"))
-        self.assertEqual(ws.cell(sw, 5).value, 100)
+        self.assertEqual(code, 5, stderr)
+        self.assertIn("unpriced line: FAKE-DAC-1M qty 2: no entry", stderr)
+        self.assertNotIn("unpriced line: FAKE-SW-24A", stderr)
+        self.assertFalse((out / "Fake-Priced-bom.xlsx").exists())
+        self.assertFalse((out / "Fake-Priced-bom.csv").exists())
 
     def _refuse_list(self, mutate, needle):
         args, paths = self.fake()
@@ -417,24 +434,17 @@ class NoGuessing(PricingBase):
         fixtures.add_price_lists(paths["cache"])
         add_units(paths["cache"] / "deploy" / "plist920001.mod")
         out = self.dir / "out"
-        code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(SPEC)),
-                                  "--out", str(out), "--price-list", "920001", "--format", "both")
-        self.assertEqual(code, 0, stderr)
-        self.assertRegex(stderr, r"warning: FAKE-SW-24B NOT PRICED: .*unit-of-measure mismatch for this part")
+        code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(PRICED_SPEC)),
+                                  "--out", str(out), "--template", str(fixtures.make_template(self.dir / "t.isf")),
+                                  "--price-list", "920001", "--format", "both")
+        self.assertEqual(code, 5, stderr)
+        self.assertRegex(stderr, r"error: unpriced line: FAKE-SW-24B qty 2: .*unit-of-measure mismatch for this part")
+        self.assertNotIn("unpriced line: FAKEAP7-US", stderr)
         self.assertNotIn("was not used", stderr)
         self.assertNotIn("FAKE-SW-24B skipped", stderr)
         folder = out / "Fake Client"
-        ws = load_workbook(folder / "Fake-Priced-bom.xlsx")["Composite"]
-        xl = {ws.cell(r, 2).value: r for r in range(2, ws.max_row) if ws.cell(r, 2).value}
-        row = xl["FAKE-SW-24B"]
-        self.assertIn(ws.cell(row, 5).value, (None, ""))
-        self.assertTrue(ws.cell(row, 11).value.startswith("NOT PRICED"))
-        self.assertIn("unit-of-measure mismatch", ws.cell(row, 11).value)
-        self.assertEqual(ws.cell(xl["FAKEAP7-US"], 5).value, 321)
-        csv_rows = self.rows(folder / "Fake-Priced-bom.csv")
-        self.assertEqual(csv_rows["FAKE-SW-24B"][4], "")
-        self.assertIn("unit-of-measure mismatch", csv_rows["FAKE-SW-24B"][10])
-        self.assertEqual(csv_rows["FAKEAP7-US"][4], "321.00")
+        self.assertFalse((folder / "Fake-Priced-bom.xlsx").exists())
+        self.assertFalse((folder / "Fake-Priced-bom.csv").exists())
 
 
 class UnitMismatchOnUnrelatedRow(PricingBase):
@@ -448,8 +458,9 @@ class UnitMismatchOnUnrelatedRow(PricingBase):
         fixtures.add_unrelated_unit_mismatch_row(paths["cache"])
 
     def build_both(self):
-        return run_cli(*self.args, "build", "--spec", str(self.write_spec(SPEC)),
-                       "--out", str(self.out), "--price-list", "920001", "--format", "both")
+        return run_cli(*self.args, "build", "--spec", str(self.write_spec(PRICED_SPEC)),
+                       "--out", str(self.out), "--template", str(fixtures.make_template(self.dir / "t.isf")),
+                       "--price-list", "920001", "--format", "both")
 
     def test_valid_bom_skus_are_priced_in_xlsx_and_csv(self):
         code, _, stderr = self.build_both()
@@ -557,8 +568,9 @@ class CacheIsReadOnly(PricingBase):
 
         out = self.dir / "out"
         with mock.patch("io.open", spy):
-            code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(SPEC)),
-                                      "--out", str(out), "--price-list", "920001")
+            code, _, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(PRICED_SPEC)),
+                                      "--out", str(out), "--template", str(fixtures.make_template(self.dir / "t.isf")),
+                                      "--price-list", "920001")
         self.assertEqual(code, 0, stderr)
         after = {p.resolve(): (p.stat().st_mtime_ns, p.stat().st_size, p.read_bytes())
                  for p in cache.rglob("*") if p.is_file() and not p.is_symlink()}

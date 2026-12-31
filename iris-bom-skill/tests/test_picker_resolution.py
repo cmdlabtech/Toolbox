@@ -92,7 +92,7 @@ class PickerBase(Base):
         out = self.dir / f"out{len(list(self.dir.glob('out*')))}"
         spec = {"project": "P", "sites": [{"name": "S", "lines": lines}]}
         code, stdout, stderr = run_cli(*args, "build", "--spec", str(self.write_spec(spec)), "--out", str(out),
-                                       "--template", str(template), "--isf")
+                                       "--template", str(template), "--isf", "--no-exports")
         return code, stdout, stderr, out / "P.isf"
 
     def one_device(self, path):
