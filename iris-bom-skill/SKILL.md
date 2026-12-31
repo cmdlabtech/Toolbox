@@ -75,6 +75,12 @@ option text of the model picker in Iris), `family_sku` (a SKU from the same
 product family that Iris lists), `iris_sku` (the number Iris uses if the
 user's differs), `power_cord` (exact power cord option text).
 
+Every line's `qty`, including a child line with `parent`, is the total for
+that line across the site. The `.isf` stores a child as the quantity per
+parent device: 20 switches with 40 power supplies under them become 2 power
+supplies under each switch. If the child's total is not evenly divisible by
+the parent's quantity, the `.isf` is not written and the error names the line.
+
 CSV specs need a header row: `site, sku (or Part Number), qty, description,
 parent (or Parent SKU), unit_price, ...`.
 
