@@ -44,6 +44,8 @@ JUNIPER_COLUMNS = [
     "Standalone SKU",
 ]
 
+JUNIPER_CORD_COLUMNS = ["Description", "Unit Price", "Total"]
+
 UNPRICED_FILL = PatternFill("solid", fgColor="FFF2CC")
 
 COL_WIDTHS = {
@@ -95,9 +97,23 @@ def write_normal_xlsx(
 
 def write_juniper_csv(spec: dict[str, Any], path: Path) -> Path:
     path = Path(path)
-    rows = _juniper_rows(_flatten_sites(spec.get("sites") or [{"lines": spec.get("lines") or []}]))
+    flat = _flatten_sites(spec.get("sites") or [{"lines": spec.get("lines") or []}])
+    rows = _juniper_rows(flat)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [",".join(JUNIPER_COLUMNS)]
+    columns = list(JUNIPER_COLUMNS)
+    if any(line.get("included_power_cord") for line in flat):
+        # The ordering format has no price columns. Append these only when
+        # included power cords need to show that they cost nothing.
+        columns += JUNIPER_CORD_COLUMNS
+        included = [line for line in _numbered(flat)
+                    if not (line.get("juniper_bundle_child")
+                            or (line.get("included") and not line.get("included_power_cord")))]
+        rows = [
+            row + ([line.get("description") or "", "incl.", "0.00"]
+                   if line.get("included_power_cord") else ["", "", ""])
+            for row, line in zip(rows, included)
+        ]
+    lines = [",".join(columns)]
     for row in rows:
         lines.append(_csv_line(row))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -191,6 +207,7 @@ def _row_values(
         "discount": discount,
         "plist": plist or None,
         "included": included,
+        "included_power_cord": bool(line.get("included_power_cord")),
         "note": line.get("price_note") or "",
     }
 
@@ -260,6 +277,10 @@ def _write_sheet(
                 if r["note"]:
                     ws.cell(row_i, 5).fill = UNPRICED_FILL
                     ws.cell(row_i, 11).fill = UNPRICED_FILL
+        elif r.get("included_power_cord"):
+            for col in (7, 9):
+                ws.cell(row_i, col).value = 0
+                ws.cell(row_i, col).number_format = money
         row_i += 1
 
     # Quote Total row
@@ -313,6 +334,8 @@ def write_normal_csv(
                 any_priced = True
                 unit = _money(price)
                 sub, total = _money(sub_d), _money(total_d)
+            elif r.get("included_power_cord"):
+                sub, total = "0.00", "0.00"
             out.writerow(
                 [r["line"], r["sku"], r["desc"], r["mfr"], _blank(unit), _blank(r["qty"]), sub,
                  _blank(r["discount"]), total, _blank(r["plist"])]
@@ -359,7 +382,7 @@ def _juniper_rows(lines: list[dict[str, Any]]) -> list[list[Any]]:
 
     rows = []
     for line in lines:
-        if line.get("juniper_bundle_child") or line.get("included"):
+        if line.get("juniper_bundle_child") or (line.get("included") and not line.get("included_power_cord")):
             # Official Juniper CSV omits included hardware and bundle children
             # (bundle children appear only in the parent row's Dynamic Bundle column).
             continue

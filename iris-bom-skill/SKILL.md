@@ -246,6 +246,34 @@ Labor, installation, and other professional services cannot be placed in
 Iris. Keep them out of the spec and track them separately. The spec has no
 labor marker.
 
+## Included power cords in exports
+
+The `.xlsx`, `.csv`, and Juniper CSV exports list the included power cords
+under each device. The cord is the same one selected for that device in the
+`.isf`: an explicit `power_cord` on the device line, or the cord chosen by the
+device's Iris model and its cord rules. The part number is the one the Iris
+model assigns to that cord option. If the model assigns none, the part number
+is left blank and the description still names the selected cord.
+
+The quantity is the number of cords written in the `.isf` for the device,
+multiplied by the number of devices. Each power supply gets its own cord; a
+device with no listed power supplies gets one cord. Unit Price is `incl.`, and Sub Total and Total are zero. These lines
+are not looked up in a price list, are not reported as unpriced, and do not
+count toward or against catalog pricing coverage. A line that actually needs
+a price is still reported as unpriced.
+
+Only configurable devices whose Iris model has a Power Cord Selection picker
+get these lines. Optics, transceivers, DAC cables, and other loose accessories
+never get a cord line. If the spec already lists the same cord under the
+device, no duplicate is added. If no cord can be chosen, the exports contain
+no cord line for that slot and the build prints a warning; set `power_cord`
+on the device. These generated lines change only the exports, not the spec or
+the `.isf`.
+
+When the Juniper CSV contains included power cords, it keeps its standard
+ordering columns and adds `Description`, `Unit Price`, and `Total` so those
+lines also show `incl.` and a zero total.
+
 ## Juniper SRX firewalls and pre-configured bundles
 
 Juniper SRX firewalls are configurable products in Iris (for example
