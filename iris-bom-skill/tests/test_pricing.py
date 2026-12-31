@@ -215,9 +215,15 @@ class PricedCsv(PricingBase):
         self.assertEqual(code, 0, stderr)
         ws = load_workbook(out / "Fake-Priced-bom.xlsx")["Composite"]
         csv_rows = self.rows(out / "Fake-Priced-bom.csv")
+        with (out / "Fake-Priced-bom.csv").open(newline="", encoding="utf-8") as fh:
+            table = list(csv.reader(fh))
         for r in range(2, ws.max_row):
             sku = ws.cell(r, 2).value
             xl_unit = ws.cell(r, 5).value
+            if xl_unit == "incl.":
+                self.assertEqual(table[r - 1][2], ws.cell(r, 3).value)
+                self.assertEqual(table[r - 1][4], "incl.")
+                continue
             self.assertEqual(float(csv_rows[sku][4]) if csv_rows[sku][4] else None, xl_unit, sku)
 
     def test_format_choices(self):
@@ -249,8 +255,14 @@ class PricedCsv(PricingBase):
         code, _, stderr, out = self.build("--price-list", "920001", "--format", "csv", spec=spec)
         self.assertEqual(code, 0, stderr)
         self.assertEqual(sorted(p.name for p in out.iterdir()), ["Fake-Priced-bom.csv", "Fake-Priced-juniper-bom.csv"])
-        header = (out / "Fake-Priced-juniper-bom.csv").read_text().splitlines()[0]
-        self.assertEqual(header, "Sequence Number,Part Number,Qty,Duration,Parent SKU,Dynamic Bundle Child Parts,Standalone SKU")
+        table = list(csv.reader((out / "Fake-Priced-juniper-bom.csv").read_text().splitlines()))
+        self.assertEqual(",".join(table[0][:7]),
+                         "Sequence Number,Part Number,Qty,Duration,Parent SKU,Dynamic Bundle Child Parts,Standalone SKU")
+        self.assertEqual(table[0][7:], ["Description", "Unit Price", "Total"])
+        # Catalog pricing does not add prices to the ordered parts here.
+        for row in table[1:]:
+            if row[8] != "incl.":
+                self.assertEqual(row[7:], ["", "", ""])
 
 
 class BadPriceList(PricingBase):

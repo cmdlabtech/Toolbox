@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, catalog, clients, configure, exports, isf, preflight, pricing, spec as specmod
+from . import __version__, catalog, clients, configure, export_cords, exports, isf, preflight, pricing, spec as specmod
 from .models import ModelStore
 
 EXIT_PREFLIGHT = 2
@@ -257,17 +257,28 @@ def _build(args, cache: Path, index: dict[str, Any]) -> int:
                 seen.add(key)
                 summary["warnings"].append(f"{item['sku']} NOT PRICED: {item['reason']}")
 
+    # Exports only: pricing above and the .isf below use the original spec.
+    export_spec = export_cords.with_included_cords(
+        spec,
+        index=index,
+        store=ModelStore(cache),
+        region=region,
+        country_numb=catalog.country_number(index, configure.region_country_name(region, args.country)),
+        warnings=summary["warnings"],
+        notes=summary["notes"],
+    )
+
     if args.format in ("xlsx", "both"):
         xlsx = _unique(out_dir / f"{base}-bom.xlsx")
-        exports.write_normal_xlsx(spec, xlsx, catalog=details, currency=currency)
+        exports.write_normal_xlsx(export_spec, xlsx, catalog=details, currency=currency)
         summary["files"].append(str(xlsx))
     if args.format in ("csv", "both"):
         bom_csv = _unique(out_dir / f"{base}-bom.csv")
-        exports.write_normal_csv(spec, bom_csv, catalog=details)
+        exports.write_normal_csv(export_spec, bom_csv, catalog=details)
         summary["files"].append(str(bom_csv))
     if vendor == "juniper":
         csv_path = _unique(out_dir / f"{base}-juniper-bom.csv")
-        exports.write_juniper_csv(spec, csv_path)
+        exports.write_juniper_csv(export_spec, csv_path)
         summary["files"].append(str(csv_path))
 
     code = 0

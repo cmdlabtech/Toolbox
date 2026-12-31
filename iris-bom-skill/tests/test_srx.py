@@ -215,7 +215,10 @@ class BundleExportTests(SrxBase):
         self.assertEqual(rows[0][4], "12345.00")
         jn = (out / "Example-Firewall-juniper-bom.csv").read_text().splitlines()
         self.assertEqual(jn[1].split(",")[:4], ["1.0", "B-SRX1600-AC-EPRO3", "1", "36"])
-        self.assertEqual(len([l for l in jn[1:] if l.strip()]), 1)
+        lines = [l for l in jn[1:] if l.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(list(csv.reader([lines[1]]))[0][4], "B-SRX1600-AC-EPRO3")
+        self.assertEqual(list(csv.reader([lines[1]]))[0][-2:], ["incl.", "0.00"])
         self.assertNotIn(",SRX1600-AC,", "\n".join(jn))
 
 
