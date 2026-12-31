@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import catalog
+from . import catalog, cord_rules
 from .models import Model, PropDef
 
 DOMAIN_LABEL = re.compile(r"regulatory\s+domain", re.I)
@@ -31,15 +31,6 @@ CORD_SEL = re.compile(r"^\s*power cord selection\s*$", re.I)
 CORD_QTY = re.compile(r"^\s*power cord quantity\s*$", re.I)
 CORD_INC = re.compile(r"^\s*make power cords included\s*$", re.I)
 PSU_TEXT = re.compile(r"power supply|\bPSU\b", re.I)
-
-# Plain-text preferences used only when more than one power-cord option
-# matches the region. They name public product families and option wording,
-# never catalog codes. Edit or extend for your own needs.
-CORD_PREFERENCES: list[dict[str, Any]] = [
-    # Juniper EX4100 PoE models ship a high-wattage supply that takes the
-    # 15A North American cord.
-    {"sku": r"^EX4100(?:-[FH])?-(?:\d+P|\d*MP)\b", "prefer": [r"\b15A\b"]},
-]
 
 # ISO 3166 alpha-2 -> English country name as written in Iris localization
 # tables. Public reference data, used to look up the country number in the
@@ -73,10 +64,6 @@ def prop_out(p: PropDef, value: str, code: str) -> dict[str, str]:
     return {"id": p.id, "label": p.label, "value": value, "code": code, "flags": p.flags or "0"}
 
 
-def region_token(region: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![A-Za-z]){re.escape(region)}(?![A-Za-z])", re.I)
-
-
 def equipment_properties(
     *,
     sku: str,
@@ -98,13 +85,16 @@ def equipment_properties(
     for problem in model.submodel_problems:
         out.notes.append(f"{sku}: {problem}; sub-model options (such as power cords) may use Iris defaults")
 
-    # 1. Regulatory domain
-    for p in model.find(DOMAIN_LABEL, include_sub=False):
+    # 1. Regulatory domain (always US)
+    domains = model.find(DOMAIN_LABEL, include_sub=False)
+    domain_set = []
+    for p in domains:
         opt = p.option_by_label(region)
         if opt is None:
-            out.errors.append(f"{sku}: '{p.label}' has no option labeled {region!r}")
+            out.errors.append(f"{sku}: '{p.label}' has no option labeled {region!r}; the US regulatory domain could not be set")
         else:
             out.props.append(prop_out(p, opt.label, opt.code))
+            domain_set.append(opt.label)
 
     # 2. Model picker
     pickers = model.find(SELECT_LABEL, include_sub=False)
@@ -160,6 +150,7 @@ def equipment_properties(
 
     # 3. Power cords (per slot)
     selectors = model.find(CORD_SEL)
+    cords_set = []
     if selectors:
         psu_children = sum(
             int(c.get("qty") or 0) > 0 and _is_psu(c, index) for c in children
@@ -167,12 +158,13 @@ def equipment_properties(
         slots = sorted({p.instance for p in selectors})
         for n, instance in enumerate(slots):
             sel = next(p for p in selectors if p.instance == instance)
-            value, code, err = choose_cord(sel, sku, line, index, region, country_numb)
+            value, code, err = choose_cord(sel, sku, line, index, region, country_numb, model)
             if err:
                 out.errors.append(f"{sku}: {err}")
                 continue
             included = n == 0 or psu_children >= n
             out.props.append(prop_out(sel, value, code))
+            cords_set.append(f"slot {instance}: {value}" if instance else value)
             qty = next((p for p in model.find(CORD_QTY) if p.instance == instance), None)
             if qty is not None:
                 out.props.append(prop_out(qty, "1" if included else "0", ""))
@@ -184,6 +176,10 @@ def equipment_properties(
                     out.errors.append(f"{sku}: '{inc.label}' has no {want} option")
                 else:
                     out.props.append(prop_out(inc, opt.label, opt.code))
+    if domains or selectors:
+        domain_text = ", ".join(domain_set) if domain_set else ("not set" if domains else "no regulatory domain picker")
+        cord_text = "; ".join(cords_set) if cords_set else ("not set" if selectors else "no power cord picker")
+        out.notes.append(f"{sku}: regulatory domain {domain_text}; power cord {cord_text}")
     return out
 
 
@@ -210,8 +206,9 @@ def choose_cord(
     index: dict[str, Any],
     region: str,
     country_numb: str,
+    model: Optional[Model] = None,
 ) -> tuple[str, str, str]:
-    """Return (value, code, error)."""
+    """Return (value, code, error). Never returns a "No selection" option."""
     override = (line.get("power_cord") or "").strip()
     if override:
         opt = sel.option_by_label(override)
@@ -220,36 +217,49 @@ def choose_cord(
             opt = matches[0] if len(matches) == 1 else None
         if opt is None:
             return "", "", f"power_cord {override!r} is not an option of '{sel.label}'"
+        if cord_rules.NO_SELECTION.match(opt.label or ""):
+            return "", "", (
+                f"power_cord {override!r} leaves '{sel.label}' on \"No selection\"; "
+                "set power_cord to the US cord this device uses"
+            )
         return opt.label, opt.code, ""
 
-    tok = region_token(region)
-    candidates = [o for o in sel.options if tok.search(o.label)]
+    candidates = cord_rules.us_cord_candidates(sel)
     if not candidates:
-        return "", "", f"no '{sel.label}' option mentions region {region}"
+        return "", "", (
+            f"stop and ask: no '{sel.label}' option is a US power cord; "
+            "set power_cord on the line to the cord to use"
+        )
     if len(candidates) == 1:
         return candidates[0].label, candidates[0].code, ""
 
-    for pref in CORD_PREFERENCES:
-        if re.search(pref["sku"], sku, re.I):
-            narrowed = [o for o in candidates if all(re.search(rx, o.label, re.I) for rx in pref["prefer"])]
-            if len(narrowed) == 1:
-                return narrowed[0].label, narrowed[0].code, ""
+    # More than one US cord is offered. Ask the model's own rules which cord
+    # type this device's power supply takes, then keep that one US cord.
+    why = "the model is not available"
+    if model is not None:
+        label, why = cord_rules.model_cord_label(model, sel, sku, line, index, region, country_numb)
+        if label:
+            hits = [o for o in candidates if o.label.strip().casefold() == label.strip().casefold()]
+            if len(hits) == 1:
+                return hits[0].label, hits[0].code, ""
+            why = f"the model's rules choose {label!r}, which is not one US cord option here"
+    # The model's rules did not settle it. If every US candidate is the same
+    # cord type, the country's own localization entry for that type decides.
+    types = {m.group(0).upper() for o in candidates for m in [cord_rules.CORD_TYPE.search(o.label or "")] if m}
+    if country_numb and len(types) == 1 and all(cord_rules.CORD_TYPE.search(o.label or "") for o in candidates):
+        want = types.pop().casefold()
+        localized = {
+            v.strip().casefold()
+            for _, col, v in catalog.localized_values(index, country_numb)
+            if col.strip().casefold() == want
+        }
+        hits = [o for o in candidates if o.label.strip().casefold() in localized]
+        if len(hits) == 1:
+            return hits[0].label, hits[0].code, ""
 
-    if country_numb:
-        localized = {v for _, _, v in catalog.localized_values(index, country_numb)}
-        narrowed = [o for o in candidates if o.label in localized]
-        # Prefer the generic C13 localization column when several match.
-        generic = [
-            o for o in narrowed
-            if any(o.label == v and col.lower() == "c13" for _, col, v in catalog.localized_values(index, country_numb))
-        ]
-        if len(generic) == 1:
-            return generic[0].label, generic[0].code, ""
-        if len(narrowed) == 1:
-            return narrowed[0].label, narrowed[0].code, ""
     labels = "; ".join(o.label for o in candidates)
     return "", "", (
-        f"several '{sel.label}' options match region {region} ({labels}); "
+        f"stop and ask: several '{sel.label}' options are US power cords and {why} ({labels}); "
         "set power_cord on the line to the one you want"
     )
 
