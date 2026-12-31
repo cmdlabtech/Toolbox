@@ -156,30 +156,39 @@ class PowerCordSubmodelTests(SrxBase):
         self.assertEqual(ids[str((2 << 16) | 32)], ("Power Cord Quantity", "1"))
 
 
-class LooseFallbackWarningTests(SrxBase):
-    def test_unknown_srx_bundle_warns_when_placed_loose(self):
+class LooseFallbackTests(SrxBase):
+    def test_unknown_srx_bundle_stops_without_opt_in(self):
         spec = {"project": "P", "sites": [{"name": "Firewall", "lines": [
             {"sku": "B-SRX1600-AC-NOPE9", "qty": 1}, {"sku": "FAKE-DAC-1M", "qty": 2}]}]}
         code, stdout, stderr, out = self.build(spec, "--isf")
+        self.assertEqual(code, 3, stderr)
+        self.assertIn("Firewall: B-SRX1600-AC-NOPE9: SRX SKU", stderr)
+        self.assertIn("SRX1600-AC", stderr)
+        self.assertFalse((out / "P.isf").exists())
+
+    def test_unknown_srx_bundle_with_opt_in_is_placed_loose(self):
+        spec = {"project": "P", "sites": [{"name": "Firewall", "lines": [
+            {"sku": "B-SRX1600-AC-NOPE9", "qty": 1, "placement": "misc"},
+            {"sku": "FAKE-DAC-1M", "qty": 2}]}]}
+        code, _, stderr, out = self.build(spec, "--isf")
         self.assertEqual(code, 0, stderr)
-        self.assertIn("warning: Firewall: B-SRX1600-AC-NOPE9 is an SRX SKU", stderr)
-        self.assertIn("loose part under Miscellaneous Parts", stderr)
-        self.assertNotIn("FAKE-DAC-1M is an SRX", stderr)
+        self.assertNotIn("warning:", stderr)
         misc = site_of(out / "P.isf").find("MISCPARTS").findall("MISCPART")
         self.assertEqual(sorted(m.text_of("PARTID") for m in misc), ["910006", "920005"])
 
-    def test_srx_hardware_without_product_warns(self):
+    def test_srx_hardware_without_product_stops(self):
         spec = {"project": "P", "sites": [{"name": "S", "lines": [{"sku": "SRX1500-SYS-JB-AC", "qty": 1}]}]}
-        code, _, stderr, _ = self.build(spec, "--isf")
-        self.assertEqual(code, 0, stderr)
-        self.assertIn("warning: S: SRX1500-SYS-JB-AC is an SRX SKU", stderr)
+        code, _, stderr, out = self.build(spec, "--isf")
+        self.assertEqual(code, 3, stderr)
+        self.assertIn("S: SRX1500-SYS-JB-AC: SRX SKU", stderr)
+        self.assertFalse((out / "P.isf").exists())
 
-    def test_warning_appears_in_json_summary(self):
+    def test_error_appears_in_json_summary(self):
         spec = {"project": "P", "sites": [{"name": "S", "lines": [{"sku": "B-SRX1600-AC-NOPE9", "qty": 1}]}]}
         code, stdout, _, _ = self.build(spec, "--isf", "--json")
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 3)
         import json
-        self.assertTrue(any("SRX SKU" in w for w in json.loads(stdout)["warnings"]))
+        self.assertTrue(any("SRX SKU" in e for e in json.loads(stdout)["errors"]))
 
     def test_no_warning_without_isf(self):
         spec = {"project": "P", "sites": [{"name": "S", "lines": [{"sku": "B-SRX1600-AC-NOPE9", "qty": 1}]}]}

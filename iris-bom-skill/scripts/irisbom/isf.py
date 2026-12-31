@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from . import catalog, configure, modfile, xmlfmt
+from . import catalog, configure, modfile, placement, xmlfmt
 from .models import ModelStore, learned_from_template
 from .xmlfmt import Node
 
@@ -177,11 +177,13 @@ def build_isf(
     allow_partial: bool = False,
     when: Optional[datetime] = None,
     warnings: Optional[list[str]] = None,
+    placement_errors: Optional[list[str]] = None,
 ) -> tuple[bytes, list[str], list[str]]:
     """Return (file bytes, notes, errors). Warnings are appended to the warnings list."""
     now = stamp(when)
     notes: list[str] = []
     errors: list[str] = []
+    unresolved: list[dict[str, str]] = []
     if warnings is None:
         warnings = []
     root = copy.deepcopy(template.iris.root)
@@ -228,6 +230,7 @@ def build_isf(
         eq, misc, n_notes, n_errors = _site_contents(
             site.get("lines") or [], template, index, store, region, country_numb,
             qty_prop, now, allow_partial, prefix=f"{name}: ", warnings=warnings,
+            unresolved=unresolved,
         )
         notes += n_notes
         errors += n_errors
@@ -245,6 +248,11 @@ def build_isf(
         site_nodes.append(node)
     root.find("SITES").children = site_nodes
 
+    if unresolved:
+        message = placement.unresolved_message(index, unresolved, region)
+        errors.append(message)
+        if placement_errors is not None:
+            placement_errors.append(message)
     header = dict(template.iris.header)
     header["FILE_DATE"] = now
     for k in ("USER_ORG", "USER"):
@@ -256,9 +264,11 @@ def build_isf(
 
 
 def _site_contents(lines, template, index, store, region, country_numb, qty_prop, now, allow_partial, prefix,
-                   warnings=None):
+                   warnings=None, unresolved=None):
     if warnings is None:
         warnings = []
+    if unresolved is None:
+        unresolved = []
     notes: list[str] = []
     errors: list[str] = []
     roots: list[dict[str, Any]] = []
@@ -268,6 +278,8 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
         if not sku:
             continue
         rec = {**line, "sku": sku, "qty": int(line.get("qty") or 0), "children": []}
+        if line.get("placement") not in (None, "", "misc"):
+            errors.append(f'{prefix}{sku}: unknown placement {line.get("placement")!r}; use "misc" or leave it out')
         parent = (line.get("parent") or "").strip()
         if parent and parent in by_sku:
             by_sku[parent]["children"].append(rec)
@@ -288,33 +300,40 @@ def _site_contents(lines, template, index, store, region, country_numb, qty_prop
             errors.append(f"{prefix}{sku} is not in your Iris part catalog; left out of the .isf")
             continue
         product, how = catalog.resolve_product(index, iris_sku, family_sku=rec.get("family_sku") or "", region=region)
-        if product is None and ("appears as a pre-configured bundle option" in how
+        # Explicit opt-in on this line only: never read from the project or site.
+        force_misc = rec.get("placement") == "misc"
+        if force_misc:
+            product = None
+        if product is None and not force_misc and ("appears as a pre-configured bundle option" in how
                                 or "appears as a model option" in how):
             errors.append(f"{prefix}{how}")
             continue
-        if product is None and rec.get("family_sku"):
+        if product is None and not force_misc and rec.get("family_sku"):
             errors.append(f"{prefix}{sku}: {how}")
             continue
         if product is None:
+            if not force_misc:
+                reason = ""
+                if catalog.is_srx_sku(iris_sku):
+                    reason = ("SRX SKU that did not match a configurable SRX product or a "
+                              "'Pre-Configured Bundles' option")
+                elif not catalog.expected_loose_part(index, iris_sku, rec.get("description") or ""):
+                    reason = how.split("; ", 1)[1] if "; " in how else (
+                        "it did not match a product or any product selection picker option")
+                if reason:
+                    unresolved.append({
+                        "prefix": prefix, "sku": sku, "iris_sku": iris_sku, "reason": reason,
+                        "ambiguous": "yes" if "; " in how else "",
+                    })
+                    continue
             if template.miscpart is None:
                 errors.append(
                     f"{prefix}{sku} is a loose part, and your template has no loose part to copy the "
                     "record layout from; add one loose accessory to the template project"
                 )
                 continue
-            if catalog.is_srx_sku(iris_sku):
-                warnings.append(
-                    f"{prefix}{sku} is an SRX SKU that did not match a configurable SRX product or a "
-                    "'Pre-Configured Bundles' option, so it was placed as a loose part under "
-                    "Miscellaneous Parts instead of as a firewall device"
-                )
-            elif not catalog.expected_loose_part(index, iris_sku, rec.get("description") or ""):
-                extra = how.split("; ", 1)[1] if "; " in how else (
-                    "it did not match a product or any product selection picker option")
-                warnings.append(
-                    f"{prefix}{sku} was placed as a loose part under Miscellaneous Parts: {extra}. "
-                    "If it should be a configured device, check it in Iris"
-                )
+            if force_misc:
+                notes.append(f'{prefix}{sku} placed under Miscellaneous Parts as requested by "placement": "misc"')
             node = copy.deepcopy(template.miscpart)
             _set(node, "MISCID", len(misc) + 1)
             _set(node, "PARTID", part["partid"])
